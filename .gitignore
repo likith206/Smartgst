@@ -3,11 +3,17 @@
 # dependencies
 node_modules/
 
-# Expo
+# Expo & EAS build artifacts
 .expo/
 dist/
 web-build/
 expo-env.d.ts
+*.apk
+*.aab
+*.ipa
+
+# AI / local tooling
+.claude/
 
 # Native
 .kotlin/
@@ -31,6 +37,7 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
 
 # typescript

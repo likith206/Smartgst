@@ -38,7 +38,7 @@ export function validateGSTIN(
 
 export function validatePhone(
   phone: string,
-  required = true
+  required = false
 ): { valid: boolean; error?: string; normalized?: string } {
   const digits = phone.replace(/[\s\-+()]/g, '').replace(/^91(?=[6-9]\d{9}$)/, '');
   if (!digits) {

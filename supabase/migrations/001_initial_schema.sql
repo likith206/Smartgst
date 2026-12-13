@@ -111,8 +111,19 @@ CREATE TABLE IF NOT EXISTS public.invoices (
   supply_type TEXT NOT NULL CHECK (supply_type IN ('intra_state', 'inter_state')),
   customer_name TEXT NOT NULL,
   customer_gstin TEXT,
+  customer_pan TEXT NOT NULL DEFAULT '',
   customer_address TEXT,
   customer_phone TEXT,
+  consignee_same_as_buyer BOOLEAN NOT NULL DEFAULT TRUE,
+  consignee_name TEXT NOT NULL DEFAULT '',
+  consignee_address TEXT NOT NULL DEFAULT '',
+  consignee_phone TEXT NOT NULL DEFAULT '',
+  consignee_gstin TEXT NOT NULL DEFAULT '',
+  consignee_state TEXT NOT NULL DEFAULT '',
+  consignee_state_code TEXT NOT NULL DEFAULT '',
+  delivery_mode TEXT NOT NULL DEFAULT '',
+  vehicle_number TEXT NOT NULL DEFAULT '',
+  eway_bill_number TEXT NOT NULL DEFAULT '',
   payment_mode TEXT NOT NULL DEFAULT 'Cash',
   payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('paid', 'partial', 'unpaid', 'cancelled')),
   subtotal NUMERIC(14,2) NOT NULL DEFAULT 0.00,
@@ -200,6 +211,30 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
   new_data JSONB,
   performed_by UUID REFERENCES public.users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 12. Khata Book Entries (Udhar / Jama Party Ledger)
+CREATE TABLE IF NOT EXISTS public.khata_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id UUID NOT NULL REFERENCES public.businesses(id) ON DELETE CASCADE,
+  customer_id UUID REFERENCES public.customers(id) ON DELETE SET NULL,
+  party_name TEXT NOT NULL,
+  party_phone TEXT NOT NULL DEFAULT '',
+  party_address TEXT NOT NULL DEFAULT '',
+  entry_type TEXT NOT NULL CHECK (entry_type IN ('gave', 'got')),
+  product_id UUID REFERENCES public.products(id) ON DELETE SET NULL,
+  product_name TEXT NOT NULL DEFAULT '',
+  quantity NUMERIC(12,3) NOT NULL DEFAULT 1,
+  unit TEXT NOT NULL DEFAULT 'PCS',
+  rate NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+  amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+  entry_date DATE NOT NULL,
+  payment_mode TEXT NOT NULL DEFAULT 'Cash',
+  notes TEXT NOT NULL DEFAULT '',
+  invoice_id UUID REFERENCES public.invoices(id) ON DELETE SET NULL,
+  sync_id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Indexes
@@ -296,7 +331,63 @@ CREATE POLICY "Inventory tx owner access" ON public.inventory_transactions
     EXISTS (SELECT 1 FROM public.businesses b WHERE b.id = business_id AND b.user_id = auth.uid())
   );
 
-CREATE POLICY "Audit logs owner access" ON public.audit_logs
+CREATE POLICY "Audit logs owner read" ON public.audit_logs
+  FOR SELECT USING (
+    EXISTS (SELECT 1 FROM public.businesses b WHERE b.id = business_id AND b.user_id = auth.uid())
+  );
+
+CREATE POLICY "Audit logs owner insert" ON public.audit_logs
+  FOR INSERT WITH CHECK (
+    EXISTS (SELECT 1 FROM public.businesses b WHERE b.id = business_id AND b.user_id = auth.uid())
+  );
+
+CREATE OR REPLACE FUNCTION public.prevent_audit_log_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+  RAISE EXCEPTION 'Audit logs are immutable and cannot be modified or deleted.';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON public.audit_logs;
+CREATE TRIGGER trg_audit_logs_immutable
+  BEFORE UPDATE OR DELETE ON public.audit_logs
+  FOR EACH ROW EXECUTE FUNCTION public.prevent_audit_log_mutation();
+
+CREATE OR REPLACE FUNCTION public.validate_invoice_financials()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF NEW.subtotal < 0 OR NEW.total_discount < 0 OR NEW.taxable_value < 0
+     OR NEW.cgst_total < 0 OR NEW.sgst_total < 0 OR NEW.igst_total < 0
+     OR NEW.final_amount < 0 OR NEW.amount_paid < 0 THEN
+    RAISE EXCEPTION 'Invoice financial totals cannot be negative.';
+  END IF;
+
+  IF NEW.supply_type = 'intra_state' AND NEW.igst_total <> 0 THEN
+    RAISE EXCEPTION 'IGST cannot be applied on intra-state supplies.';
+  END IF;
+  IF NEW.supply_type = 'inter_state' AND (NEW.cgst_total <> 0 OR NEW.sgst_total <> 0) THEN
+    RAISE EXCEPTION 'CGST/SGST cannot be applied on inter-state supplies.';
+  END IF;
+
+  NEW.total_tax := ROUND(NEW.cgst_total + NEW.sgst_total + NEW.igst_total, 2);
+  IF NEW.is_cancelled THEN
+    NEW.balance_due := 0.00;
+    NEW.payment_status := 'cancelled';
+  ELSE
+    NEW.balance_due := GREATEST(0.00, ROUND(NEW.final_amount - NEW.amount_paid, 2));
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_invoice_financials ON public.invoices;
+CREATE TRIGGER trg_validate_invoice_financials
+  BEFORE INSERT OR UPDATE ON public.invoices
+  FOR EACH ROW EXECUTE FUNCTION public.validate_invoice_financials();
+
+ALTER TABLE public.khata_entries ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Khata entries owner access" ON public.khata_entries
   FOR ALL USING (
     EXISTS (SELECT 1 FROM public.businesses b WHERE b.id = business_id AND b.user_id = auth.uid())
   ) WITH CHECK (

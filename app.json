@@ -1,25 +1,89 @@
 {
   "expo": {
-    "name": "gst",
-    "slug": "gst",
+    "name": "SmartGST",
+    "slug": "smartgst",
+    "scheme": "smartgst",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "bundleIdentifier": "com.smartgst.app",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": [
+          "whatsapp"
+        ],
+        "NSCameraUsageDescription": "SmartGST uses the camera to capture your business logo and signature.",
+        "NSPhotoLibraryUsageDescription": "SmartGST accesses your photos to select your business logo and signature.",
+        "NSLocationWhenInUseUsageDescription": "SmartGST uses your location to prioritize nearby billing addresses and pick locations on the map."
+      }
     },
     "android": {
+      "package": "com.smartgst.app",
+      "versionCode": 2,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0F294A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "./plugins/withSecurityManifest",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SmartGST accesses your photos to upload your business logo or authorized signature.",
+          "cameraPermission": "SmartGST uses the camera to capture your business logo or authorized signature."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "SmartGST uses your location to find nearest billing addresses."
+        }
+      ],
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#0B1220"
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "8f4d0396-3872-460d-a74d-04e97b25ba0c"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/8f4d0396-3872-460d-a74d-04e97b25ba0c"
     }
   }
 }
