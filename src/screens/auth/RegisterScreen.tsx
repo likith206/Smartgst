@@ -145,8 +145,8 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
     if (password.length < 8) {
       nextErrors.password = 'Password must be at least 8 characters.';
     }
-    if (recoveryPin.trim().length < 4) {
-      nextErrors.recoveryPin = 'Recovery PIN must be at least 4 characters (for offline reset).';
+    if (!cloudEnabled && recoveryPin.trim().length < 4) {
+      nextErrors.recoveryPin = 'Recovery PIN must be at least 4 characters.';
     }
     if (!invoicePrefix.trim()) {
       nextErrors.invoicePrefix = 'Invoice prefix is required (e.g. INV).';
@@ -161,7 +161,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
         await registerUserAndBusiness({
           email,
           password,
-          recoveryPin,
+          recoveryPin: cloudEnabled ? undefined : recoveryPin,
           ownerName,
           phone: phoneCheck.normalized || phone,
           businessName,
@@ -205,49 +205,14 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
             >
               <Ionicons name="arrow-back" size={24} color={c.text} />
             </TouchableOpacity>
-            <View>
-              <Text style={[styles.title, { color: c.text }]}>
-                Business Registration
-              </Text>
-              <Text style={{ color: c.textSecondary, fontSize: 13 }}>
-                Setup your GST billing profile in 1 minute
-              </Text>
-            </View>
-          </View>
-
-          <View
-            style={[
-              styles.modeBanner,
-              { backgroundColor: cloudEnabled ? c.successBg : c.warningBg },
-            ]}
-          >
-            <Ionicons
-              name={cloudEnabled ? 'cloud-done-outline' : 'phone-portrait-outline'}
-              size={18}
-              color={cloudEnabled ? c.success : c.warning}
-            />
-            <View style={{ flex: 1 }}>
-              <Text
-                style={[
-                  styles.modeTitle,
-                  { color: cloudEnabled ? c.success : c.warning },
-                ]}
-              >
-                {cloudEnabled
-                  ? 'Cloud Account & Multi-Device Sync'
-                  : 'Offline-Only Device Account'}
-              </Text>
-              <Text style={[styles.modeSub, { color: c.textSecondary }]}>
-                {cloudEnabled
-                  ? 'Your account and business profile sync to the cloud so you can sign in on other devices.'
-                  : 'Cloud sync is not configured in this build. Your account and bills will be stored on this device only.'}
-              </Text>
-            </View>
+            <Text style={[styles.title, { color: c.text }]}>
+              Create Account
+            </Text>
           </View>
 
           <AppCard>
             <Text style={[styles.secTitle, { color: c.primary }]}>
-              1. Owner & Login Details
+              1. Owner & Login
             </Text>
             <AppInput
               label="Owner Name"
@@ -286,22 +251,24 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
               secureTextEntry
               error={errors.password}
             />
-            <AppInput
-              label="Offline Recovery PIN"
-              required
-              value={recoveryPin}
-              onChangeText={setRecoveryPin}
-              placeholder="4 to 8 digit PIN for offline password reset"
-              keyboardType="number-pad"
-              maxLength={12}
-              secureTextEntry
-              error={errors.recoveryPin}
-            />
+            {!cloudEnabled ? (
+              <AppInput
+                label="Offline Recovery PIN"
+                required
+                value={recoveryPin}
+                onChangeText={setRecoveryPin}
+                placeholder="4 to 8 digit PIN"
+                keyboardType="number-pad"
+                maxLength={12}
+                secureTextEntry
+                error={errors.recoveryPin}
+              />
+            ) : null}
           </AppCard>
 
           <AppCard>
             <Text style={[styles.secTitle, { color: c.primary }]}>
-              2. Business & GST Profile
+              2. Business Profile
             </Text>
             <AppInput
               label="Business / Shop Name"
@@ -312,13 +279,12 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
               error={errors.businessName}
             />
             <AppInput
-              label="GSTIN (Optional for Unregistered)"
+              label="GSTIN (Optional)"
               value={gstin}
               onChangeText={handleGstinChange}
               placeholder="e.g. 27ABCDE1234F1Z5"
               autoCapitalize="characters"
               maxLength={15}
-              helper="Entering GSTIN auto-detects your State & State Code."
               error={errors.gstin}
             />
             <AppInput
@@ -346,9 +312,8 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
               required
               value={invoicePrefix}
               onChangeText={(t) => setInvoicePrefix(t.toUpperCase())}
-              placeholder="e.g. INV or SGT"
+              placeholder="e.g. INV"
               maxLength={10}
-              helper="Invoices will be numbered like INV-0001, INV-0002..."
               error={errors.invoicePrefix}
             />
 
@@ -412,16 +377,6 @@ const styles = StyleSheet.create({
   },
   backBtn: { padding: 4 },
   title: { fontSize: 20, fontWeight: '800' },
-  modeBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 14,
-    gap: 10,
-  },
-  modeTitle: { fontSize: 13, fontWeight: '700', marginBottom: 2 },
-  modeSub: { fontSize: 12, lineHeight: 16.5 },
   secTitle: { fontSize: 15, fontWeight: '700', marginBottom: 12 },
   logoLabel: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
   logoRow: {

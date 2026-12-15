@@ -5,7 +5,8 @@ import { nowISO } from '../../utils/dateUtils';
 import { getSupabaseClient } from '../../services/supabaseClient';
 import {
   ensureCloudUserProfile,
-  pullCloudDataForUser,
+  pullCloudWorkspaceBootstrap,
+  pushInitialRegistrationData,
   syncPendingData,
 } from '../../services/syncService';
 import {
@@ -66,6 +67,7 @@ export async function registerUserAndBusiness(
 
   let userId = generateId();
   let hasCloudSession = false;
+  let cloudAuthUser: any = undefined;
   const supabase = getSupabaseClient();
   if (supabase) {
     const { data, error } = await supabase.auth.signUp({
@@ -82,29 +84,47 @@ export async function registerUserAndBusiness(
       const msg = (error.message || '').toLowerCase();
       if (msg.includes('already registered') || msg.includes('already exists')) {
         throw new Error(
-          'An account with this email already exists in the cloud. Please sign in instead.'
+          'An account with this email already exists. Please sign in instead.'
         );
       }
       if (msg.includes('fetch') || msg.includes('network') || msg.includes('timeout')) {
         throw new Error(
-          'Unable to reach the cloud server. Please check your internet connection and try again.'
+          'Unable to reach server. Check your internet connection and try again.'
         );
       }
       if (msg.includes('password')) {
         throw new Error('Password must be at least 8 characters.');
       }
-      throw new Error('Unable to register cloud account. Please check your details and try again.');
+      throw new Error('Unable to register account. Please check your details and try again.');
     }
-    // Supabase returns an empty identities array when the email already exists and confirm-email is enabled
     if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-      throw new Error(
-        'An account with this email is already registered in the cloud. Please sign in instead.'
-      );
+      throw new Error('An account with this email already exists. Please sign in instead.');
     }
     if (data.user?.id) {
       userId = data.user.id;
+      cloudAuthUser = data.user;
     }
     hasCloudSession = Boolean(data.session);
+
+    // Fallback immediate sign-in if signUp succeeded without returning a session
+    // (succeeds right away when Supabase auto-confirm is enabled).
+    if (!hasCloudSession) {
+      try {
+        const signInRes = await supabase.auth.signInWithPassword({
+          email,
+          password: payload.password,
+        });
+        if (!signInRes.error && signInRes.data?.session) {
+          hasCloudSession = true;
+          if (signInRes.data.user?.id) {
+            userId = signInRes.data.user.id;
+            cloudAuthUser = signInRes.data.user;
+          }
+        }
+      } catch {
+        // Email confirmation is still required server-side
+      }
+    }
   }
 
   const result = await runInTransaction(async (db) => {
@@ -209,7 +229,7 @@ export async function registerUserAndBusiness(
       updatedAt: now,
     };
 
-    return { user, business };
+    return { user, business, settingsId, gstSettingsId };
   });
 
   if (cleanRecoveryPin) {
@@ -219,26 +239,55 @@ export async function registerUserAndBusiness(
 
   if (!supabase) {
     return {
-      ...result,
+      user: result.user,
+      business: result.business,
       cloudStatus: 'local_only',
     };
   }
 
   if (!hasCloudSession) {
     return {
-      ...result,
+      user: result.user,
+      business: result.business,
       cloudStatus: 'email_confirmation_required',
       cloudMessage:
-        'Account created on this device. Please open the verification link sent to your email before cloud sync and multi-device login will work.',
+        'Verify your email, then sign in on this device to sync across devices.',
     };
   }
 
-  const syncRes = await syncPendingData(result.business.id, result.user.id);
+  const syncRes = await pushInitialRegistrationData({
+    user: result.user,
+    business: result.business,
+    settingsId: result.settingsId,
+    gstSettingsId: result.gstSettingsId,
+    clientOverride: supabase,
+    authUserOverride: cloudAuthUser,
+  });
+
   return {
-    ...result,
+    user: result.user,
+    business: result.business,
     cloudStatus: syncRes.status === 'synced' ? 'synced' : 'pending_sync',
     cloudMessage: syncRes.message,
   };
+}
+
+export async function resendVerificationEmail(emailInput: string): Promise<void> {
+  const email = emailInput.trim().toLowerCase();
+  if (!email) {
+    throw new Error('Enter your email address first.');
+  }
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Cloud sync is not configured in this build.');
+  }
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email,
+  });
+  if (error) {
+    throw new Error(error.message || 'Unable to resend verification email right now.');
+  }
 }
 
 export async function loginUser(
@@ -322,8 +371,9 @@ export async function loginUser(
           );
         }
 
-        // Ensure public.users row exists, push any pending local businesses, and pull all cloud data for Device 2
-        await ensureCloudUserProfile(cloudUserId, supabase);
+        // Fast login path: ensure public.users exists, push any pending local businesses,
+        // and bootstrap only businesses + settings so login completes quickly on Device 2.
+        await ensureCloudUserProfile(cloudUserId, supabase, data.user);
         const pendingBusinesses = await db.getAllAsync<{ id: string }>(
           "SELECT id FROM businesses WHERE user_id = ? AND sync_status = 'pending'",
           [cloudUserId]
@@ -332,28 +382,7 @@ export async function loginUser(
           await syncPendingData(pb.id, cloudUserId);
         }
 
-        const pullRes = await pullCloudDataForUser(cloudUserId);
-        const bizCountRow = await db.getFirstAsync<{ cnt: number }>(
-          'SELECT COUNT(*) as cnt FROM businesses WHERE user_id = ?',
-          [cloudUserId]
-        );
-
-        if ((bizCountRow?.cnt ?? 0) === 0) {
-          await supabase.auth.signOut().catch(() => {});
-          if (pullRes.status === 'offline') {
-            throw new Error(
-              'Internet connection is required to download your business profile on this device.'
-            );
-          }
-          if (pullRes.status === 'error') {
-            throw new Error(
-              'Signed in, but could not download your business data from cloud. Please try again.'
-            );
-          }
-          throw new Error(
-            'Cloud account verified, but no synced business profile was found yet. On your original device, open Settings → Sync Now first, or register a new business.'
-          );
-        }
+        await pullCloudWorkspaceBootstrap(cloudUserId, supabase, data.user);
 
         const syncedProfile = await getUserById(cloudUserId);
         if (syncedProfile) {
@@ -380,9 +409,11 @@ export async function loginUser(
           msg.includes('confirm') ||
           errCode === 'email_not_confirmed'
         ) {
-          throw new Error(
-            'Email not confirmed yet. Please open the verification link sent to your email before signing in.'
-          );
+          const confirmErr = new Error(
+            'Email not confirmed. Check your inbox or tap Resend Verification Email.'
+          ) as Error & { code?: string };
+          confirmErr.code = 'EMAIL_NOT_CONFIRMED';
+          throw confirmErr;
         } else {
           await recordAuthFailure(rateKey);
           throw new Error('Invalid email or password.');
@@ -417,7 +448,7 @@ export async function loginUser(
 
       if (!offlineRow) {
         throw new Error(
-          'Unable to reach the cloud server. Connect to the internet to sign in on this device.'
+          'Unable to reach server. Connect to the internet to sign in on this device.'
         );
       }
 

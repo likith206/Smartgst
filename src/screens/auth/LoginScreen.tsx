@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -14,8 +15,10 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
 import { useApp } from '../../context/AppContext';
 import { AppButton, AppCard, AppInput } from '../../components/CommonUI';
-import { loginUser } from '../../db/repositories/authRepository';
-import { isSupabaseConfigured } from '../../services/supabaseClient';
+import {
+  loginUser,
+  resendVerificationEmail,
+} from '../../db/repositories/authRepository';
 import { validateEmail } from '../../utils/validators';
 import { AuthStackParamList } from '../../navigation/types';
 
@@ -30,11 +33,13 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false);
   const [error, setError] = useState('');
-  const cloudEnabled = isSupabaseConfigured();
 
   const handleLogin = async () => {
     setError('');
+    setNeedsEmailConfirm(false);
     const emailCheck = validateEmail(email, true);
     if (!emailCheck.valid) {
       setError(emailCheck.error || 'Invalid email');
@@ -50,15 +55,33 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
       const user = await loginUser(email, password);
       await setSessionUser(user);
     } catch (err: any) {
-      if (!cloudEnabled && err?.message === 'Invalid email or password.') {
-        setError(
-          'Invalid email or password on this device. (Offline-only mode is active—accounts do not sync across phones.)'
-        );
-      } else {
-        setError(err?.message || 'Unable to sign in. Check your credentials.');
+      const msg = err?.message || 'Unable to sign in. Check your credentials.';
+      if (err?.code === 'EMAIL_NOT_CONFIRMED' || /not confirmed/i.test(msg)) {
+        setNeedsEmailConfirm(true);
       }
+      setError(msg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const emailCheck = validateEmail(email, true);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error || 'Enter a valid email address.');
+      return;
+    }
+    setResending(true);
+    try {
+      await resendVerificationEmail(email);
+      Alert.alert(
+        'Verification Sent',
+        'Check your inbox for the verification link.'
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Unable to resend verification email.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -77,14 +100,9 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               <View style={[styles.logoBox, { backgroundColor: c.primary }]}>
                 <Ionicons name="receipt-outline" size={26} color="#FFFFFF" />
               </View>
-              <View>
-                <Text style={[styles.appName, { color: c.primary }]}>
-                  SmartGST
-                </Text>
-                <Text style={[styles.tagline, { color: c.textSecondary }]}>
-                  GST Billing & Invoice Manager
-                </Text>
-              </View>
+              <Text style={[styles.appName, { color: c.primary }]}>
+                SmartGST
+              </Text>
             </View>
             <TouchableOpacity
               onPress={toggleTheme}
@@ -99,42 +117,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
           </View>
 
           <AppCard style={styles.card}>
-            <Text style={[styles.heading, { color: c.text }]}>
-              Sign in to your business
-            </Text>
-            <Text style={[styles.sub, { color: c.textSecondary }]}>
-              Create GST invoices, track payments, and work seamlessly offline.
-            </Text>
-
-            <View
-              style={[
-                styles.modeBanner,
-                { backgroundColor: cloudEnabled ? c.successBg : c.warningBg },
-              ]}
-            >
-              <Ionicons
-                name={cloudEnabled ? 'cloud-done-outline' : 'phone-portrait-outline'}
-                size={18}
-                color={cloudEnabled ? c.success : c.warning}
-              />
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={[
-                    styles.modeTitle,
-                    { color: cloudEnabled ? c.success : c.warning },
-                  ]}
-                >
-                  {cloudEnabled
-                    ? 'Cloud Multi-Device Sync Active'
-                    : 'Offline-Only Device Mode'}
-                </Text>
-                <Text style={[styles.modeSub, { color: c.textSecondary }]}>
-                  {cloudEnabled
-                    ? 'Sign in with your registered email & password to sync your business and bills on this phone.'
-                    : 'Cloud sync is not configured in this build. Accounts stay on this phone only and cannot sync across devices.'}
-                </Text>
-              </View>
-            </View>
+            <Text style={[styles.heading, { color: c.text }]}>Sign in</Text>
 
             {error ? (
               <View style={[styles.errBox, { backgroundColor: c.dangerBg }]}>
@@ -144,7 +127,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
             ) : null}
 
             <AppInput
-              label="Email Address"
+              label="Email"
               required
               value={email}
               onChangeText={setEmail}
@@ -160,7 +143,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
                 required
                 value={password}
                 onChangeText={setPassword}
-                placeholder="Enter your password"
+                placeholder="Enter password"
                 secureTextEntry={!showPassword}
               />
               <TouchableOpacity
@@ -191,6 +174,18 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               loading={loading}
               variant="primary"
             />
+
+            {needsEmailConfirm ? (
+              <AppButton
+                title="Resend Verification Email"
+                icon="mail-outline"
+                onPress={handleResendVerification}
+                loading={resending}
+                variant="outline"
+                compact
+                style={{ marginTop: 10 }}
+              />
+            ) : null}
           </AppCard>
 
           <View style={styles.footer}>
@@ -227,7 +222,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   appName: { fontSize: 22, fontWeight: '800' },
-  tagline: { fontSize: 12.5 },
   themeBtn: {
     width: 40,
     height: 40,
@@ -237,8 +231,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   card: { padding: 18 },
-  heading: { fontSize: 20, fontWeight: '700', marginBottom: 4 },
-  sub: { fontSize: 13.5, marginBottom: 16, lineHeight: 19 },
+  heading: { fontSize: 20, fontWeight: '700', marginBottom: 14 },
   errBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -247,16 +240,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     gap: 8,
   },
-  modeBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    padding: 11,
-    borderRadius: 10,
-    marginBottom: 14,
-    gap: 9,
-  },
-  modeTitle: { fontSize: 12.5, fontWeight: '700', marginBottom: 2 },
-  modeSub: { fontSize: 12, lineHeight: 16.5 },
   errText: { fontSize: 13, fontWeight: '600', flex: 1 },
   eyeBtn: { position: 'absolute', right: 12, top: 36 },
   forgotLink: { alignSelf: 'flex-end', marginBottom: 16, marginTop: -2 },

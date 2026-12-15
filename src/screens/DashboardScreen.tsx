@@ -28,6 +28,7 @@ export const DashboardScreen: React.FC = () => {
   const {
     activeBusiness,
     isOnline,
+    cloudSessionMissing,
     pendingSyncCount,
     triggerSync,
     dataRevision,
@@ -77,25 +78,12 @@ export const DashboardScreen: React.FC = () => {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadData();
-      if (isOnline && pendingSyncCount > 0) {
+      if (isOnline) {
         await triggerSync();
       }
+      await loadData();
     } finally {
       setRefreshing(false);
-    }
-  };
-
-  const statusTone = (status: Invoice['paymentStatus']) => {
-    switch (status) {
-      case 'paid':
-        return 'success';
-      case 'partial':
-        return 'warning';
-      case 'cancelled':
-        return 'neutral';
-      default:
-        return 'danger';
     }
   };
 
@@ -133,31 +121,40 @@ export const DashboardScreen: React.FC = () => {
 
         <View style={styles.topActions}>
           <TouchableOpacity
-            onPress={() => triggerSync()}
+            onPress={() =>
+              cloudSessionMissing ? navigation.navigate('Settings') : triggerSync()
+            }
             style={[
               styles.syncPill,
               {
-                backgroundColor: isOnline ? c.successBg : c.warningBg,
+                backgroundColor:
+                  isOnline && !cloudSessionMissing ? c.successBg : c.warningBg,
               },
             ]}
           >
             <Ionicons
-              name={isOnline ? 'cloud-done-outline' : 'cloud-offline-outline'}
+              name={
+                isOnline && !cloudSessionMissing
+                  ? 'cloud-done-outline'
+                  : 'cloud-offline-outline'
+              }
               size={14}
-              color={isOnline ? c.success : c.warning}
+              color={isOnline && !cloudSessionMissing ? c.success : c.warning}
             />
             <Text
               style={{
                 fontSize: 11,
                 fontWeight: '700',
-                color: isOnline ? c.success : c.warning,
+                color: isOnline && !cloudSessionMissing ? c.success : c.warning,
               }}
             >
-              {isOnline
-                ? pendingSyncCount > 0
-                  ? `${pendingSyncCount} Sync`
-                  : 'Online'
-                : 'Offline'}
+              {cloudSessionMissing
+                ? 'Sync Paused'
+                : isOnline
+                  ? pendingSyncCount > 0
+                    ? `${pendingSyncCount} Sync`
+                    : 'Online'
+                  : 'Offline'}
             </Text>
           </TouchableOpacity>
 
@@ -213,7 +210,7 @@ export const DashboardScreen: React.FC = () => {
             ]}
           >
             <Text style={[styles.metricLabel, { color: c.textSecondary }]}>
-              Sales This Month
+              This Month
             </Text>
             <Text style={[styles.metricVal, { color: c.text }]}>
               {formatINR(summary.monthSales)}
@@ -227,7 +224,7 @@ export const DashboardScreen: React.FC = () => {
             ]}
           >
             <Text style={[styles.metricLabel, { color: c.textSecondary }]}>
-              Total GST Collected
+              GST Collected
             </Text>
             <Text style={[styles.metricVal, { color: c.accent }]}>
               {formatINR(summary.totalGstCollected)}
@@ -241,7 +238,7 @@ export const DashboardScreen: React.FC = () => {
             ]}
           >
             <Text style={[styles.metricLabel, { color: c.textSecondary }]}>
-              Outstanding Dues
+              Outstanding
             </Text>
             <Text
               style={[
@@ -297,7 +294,7 @@ export const DashboardScreen: React.FC = () => {
           >
             <Ionicons name="warning-outline" size={18} color={c.warning} />
             <Text style={[styles.alertText, { color: c.warning }]}>
-              {summary.lowStockCount} product(s) are low on stock. Tap to review inventory.
+              {summary.lowStockCount} low-stock item(s)
             </Text>
           </TouchableOpacity>
         ) : null}
@@ -389,7 +386,7 @@ export const DashboardScreen: React.FC = () => {
         {recentInvoices.length === 0 ? (
           <AppCard>
             <Text style={{ color: c.textSecondary, textAlign: 'center', paddingVertical: 14 }}>
-              No invoices yet. Tap &quot;Create New GST Invoice&quot; above to create your first bill.
+              No invoices yet
             </Text>
           </AppCard>
         ) : (

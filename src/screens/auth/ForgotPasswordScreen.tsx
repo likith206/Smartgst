@@ -73,8 +73,8 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
         <AppCard>
           <Text style={[styles.sub, { color: c.textSecondary }]}>
             {cloudEnabled
-              ? 'Enter your registered email to receive a password reset link.'
-              : 'Enter your registered email, your Offline Recovery PIN, and a new password.'}
+              ? 'Enter your email to receive a reset link.'
+              : 'Enter your email, Recovery PIN, and new password.'}
           </Text>
 
           {error ? (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -372,7 +372,7 @@ export const KhataBookScreen: React.FC = () => {
         <View>
           <Text style={[styles.title, { color: c.text }]}>Khata Book</Text>
           <Text style={{ color: c.textMuted, fontSize: 11.5 }}>
-            Customer-wise Khata & Daily Purchases
+            Customer ledger
           </Text>
         </View>
         <TouchableOpacity
@@ -440,7 +440,7 @@ export const KhataBookScreen: React.FC = () => {
           <TextInput
             value={search}
             onChangeText={setSearch}
-            placeholder="Search customer by name, phone, or address..."
+            placeholder="Search name, phone, or address"
             placeholderTextColor={c.textMuted}
             style={[styles.searchInput, { color: c.text }]}
           />
@@ -455,8 +455,8 @@ export const KhataBookScreen: React.FC = () => {
         ListEmptyComponent={
           <EmptyState
             icon="book-outline"
-            title="No Customers in Khata Yet"
-            subtitle="Tap Today's Purchase below to select or add a customer and record what they bought today."
+            title="No Khata Entries"
+            subtitle="Record a purchase or payment below"
             actionTitle="Add Today's Purchase"
             onAction={() => openFlow('purchase')}
           />
@@ -494,7 +494,7 @@ export const KhataBookScreen: React.FC = () => {
                   >
                     {item.entryCount > 0
                       ? `Purchased: ${formatINR(item.totalGave)} • Paid: ${formatINR(item.totalGot)} • ${formatDisplayDate(item.lastEntryDate)}`
-                      : 'Tap to open customer Khata & add purchases'}
+                      : 'No entries yet'}
                   </Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
@@ -653,7 +653,7 @@ export const KhataBookScreen: React.FC = () => {
                         paddingVertical: 24,
                       }}
                     >
-                      No matching customers. Tap &quot;+ New Customer&quot; above.
+                      No matching customers
                     </Text>
                   }
                   renderItem={({ item }) => (

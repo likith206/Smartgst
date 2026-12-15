@@ -39,7 +39,6 @@ import {
   calculateInvoice,
   GstCalculationConfig,
   InvoiceLineInput,
-  round2,
   validateGstRate,
 } from '../../utils/gstCalculator';
 import { PRODUCT_UNITS } from '../../constants/indianStates';
@@ -390,7 +389,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const validateBeforeSave = (): boolean => {
     if (!customerName.trim()) {
-      Alert.alert('Missing Customer', 'Please enter or select a customer name.');
+      Alert.alert('Missing Customer', 'Enter customer name.');
       return false;
     }
     const gstCheck = validateGSTIN(customerGstin, false);
@@ -416,7 +415,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
       }
     }
     if (items.length === 0) {
-      Alert.alert('No Items', 'Add at least one product or service to bill.');
+      Alert.alert('No Items', 'Add at least one item.');
       return false;
     }
     return true;
@@ -556,7 +555,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
         <AppCard>
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: c.text }]}>
-              Details of Buyer (Billed To)
+              Buyer Details
             </Text>
             <TouchableOpacity
               onPress={() => setCustModal(true)}
@@ -571,7 +570,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
 
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
             <AppInput
-              label="Buyer GSTIN (Optional - Auto-fetches)"
+              label="Buyer GSTIN (Optional)"
               value={customerGstin}
               onChangeText={handleCustomerGstinChange}
               autoCapitalize="characters"
@@ -633,11 +632,11 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
               value={customerPhone}
               onChangeText={setCustomerPhone}
               keyboardType="phone-pad"
-              placeholder="10-digit mobile (optional)"
+              placeholder="10-digit mobile"
               containerStyle={{ flex: 1 }}
             />
             <AppInput
-              label="PAN (Auto from GSTIN)"
+              label="PAN"
               value={customerPan}
               onChangeText={(t) => setCustomerPan(t.toUpperCase())}
               autoCapitalize="characters"
@@ -657,7 +656,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
                 setPlaceOfSupplyCode(matchedState.code);
               }
             }}
-            placeholder="Search area, street, city, or PIN..."
+            placeholder="Search address or PIN"
           />
           <StatePickerField
             label="Place of Supply"
@@ -677,7 +676,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
                 Shipped To (Consignee) same as Buyer
               </Text>
               <Text style={{ color: c.textMuted, fontSize: 11.5 }}>
-                Turn off if goods are delivered to a different site/person
+                Off for different delivery address
               </Text>
             </View>
             <Switch
@@ -689,7 +688,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
           {!consigneeSameAsBuyer ? (
             <View style={[styles.consigneeBox, { borderColor: c.border, backgroundColor: c.surfaceAlt }]}>
               <Text style={[styles.sectionTitle, { color: c.primary, marginBottom: 8 }]}>
-                Details of Consignee (Shipped To)
+                Shipped To (Consignee)
               </Text>
               <AppInput
                 label="Consignee / Receiver Name"
@@ -708,7 +707,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
                     setConsigneeStateCode(matchedState.code);
                   }
                 }}
-                placeholder="Search delivery site location..."
+                placeholder="Search delivery address"
               />
               <View style={styles.row2}>
                 <AppInput
@@ -798,7 +797,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
             )}
           </View>
           <AppInput
-            label="Custom Delivery Mode (or Edit)"
+            label="Delivery Mode"
             value={deliveryMode}
             onChangeText={setDeliveryMode}
             placeholder="e.g. By Road / Transport Name"
@@ -860,7 +859,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
                 paddingVertical: 16,
               }}
             >
-              Tap &quot;+ Catalog&quot; or &quot;+ Custom&quot; to add items to this invoice.
+              Tap &quot;+ Catalog&quot; or &quot;+ Custom&quot; to add items
             </Text>
           ) : (
             calc.lines.map((line, idx) => (
@@ -1083,7 +1082,7 @@ export const CreateInvoiceScreen: React.FC<Props> = ({ navigation, route }) => {
               keyExtractor={(item) => item.id}
               ListEmptyComponent={
                 <Text style={{ color: c.textMuted, textAlign: 'center', padding: 20 }}>
-                  No saved products found. Use &quot;+ Custom&quot; to bill an item directly.
+                  No saved products. Use &quot;+ Custom&quot;.
                 </Text>
               }
               renderItem={({ item }) => (

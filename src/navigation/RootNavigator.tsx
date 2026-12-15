@@ -1,5 +1,5 @@
-import React from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Alert, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -93,8 +93,23 @@ const MainTabs: React.FC = () => {
 
 export const RootNavigator: React.FC = () => {
   const { theme, colorMode } = useTheme();
-  const { isBootstrapping, user, activeBusiness } = useApp();
+  const { isBootstrapping, user, activeBusiness, triggerSync, logout } = useApp();
+  const [syncingSetup, setSyncingSetup] = useState(false);
   const c = theme.colors;
+
+  const handleRetrySync = async () => {
+    setSyncingSetup(true);
+    try {
+      const res = await triggerSync();
+      if (res && res.status !== 'synced') {
+        Alert.alert('Sync', res.message);
+      } else if (res && res.message === 'No cloud businesses found.') {
+        Alert.alert('No Business Found', 'Create your business profile below, or sync from your first device first.');
+      }
+    } finally {
+      setSyncingSetup(false);
+    }
+  };
 
   if (isBootstrapping) {
     return (
@@ -138,7 +153,7 @@ export const RootNavigator: React.FC = () => {
 
   return (
     <NavigationContainer theme={navTheme}>
-      {!user || !activeBusiness ? (
+      {!user ? (
         <AuthStack.Navigator screenOptions={{ headerShown: false }}>
           <AuthStack.Screen name="Login" component={LoginScreen} />
           <AuthStack.Screen name="Register" component={RegisterScreen} />
@@ -147,8 +162,43 @@ export const RootNavigator: React.FC = () => {
             component={ForgotPasswordScreen}
           />
         </AuthStack.Navigator>
+      ) : !activeBusiness ? (
+        <MainStack.Navigator
+          key="setup-stack"
+          screenOptions={{
+            headerStyle: { backgroundColor: c.surface },
+            headerTintColor: c.text,
+            headerTitleStyle: { fontWeight: '800' },
+          }}
+        >
+          <MainStack.Screen
+            name="BusinessForm"
+            component={BusinessFormScreen}
+            options={{
+              title: 'Setup Business Profile',
+              headerRight: () => (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                  <TouchableOpacity
+                    onPress={handleRetrySync}
+                    disabled={syncingSetup}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                  >
+                    <Ionicons name="sync-outline" size={18} color={c.primary} />
+                    <Text style={{ color: c.primary, fontWeight: '700', fontSize: 13 }}>
+                      {syncingSetup ? 'Syncing' : 'Sync'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={logout}>
+                    <Ionicons name="log-out-outline" size={20} color={c.danger} />
+                  </TouchableOpacity>
+                </View>
+              ),
+            }}
+          />
+        </MainStack.Navigator>
       ) : (
         <MainStack.Navigator
+          key="main-stack"
           screenOptions={{
             headerStyle: { backgroundColor: c.surface },
             headerTintColor: c.text,

@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import {
@@ -22,10 +23,12 @@ import {
   setDefaultBusiness,
 } from '../db/repositories/businessRepository';
 import {
+  checkCloudSessionActive,
   getPendingSyncCount,
   pullCloudDataForUser,
   syncPendingData,
   SyncResult,
+  syncWorkspaceStep,
 } from '../services/syncService';
 import { getDatabase } from '../db/database';
 import {
@@ -38,10 +41,12 @@ import {
 } from '../services/secureSession';
 
 const ACTIVE_BIZ_KEY = 'smartgst_active_business_id';
+const FOREGROUND_SYNC_THROTTLE_MS = 12_000;
 
 interface AppContextValue {
   isBootstrapping: boolean;
   isCloudSyncEnabled: boolean;
+  cloudSessionMissing: boolean;
   user: UserProfile | null;
   businesses: Business[];
   activeBusiness: Business | null;
@@ -62,6 +67,7 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue>({
   isBootstrapping: true,
   isCloudSyncEnabled: false,
+  cloudSessionMissing: false,
   user: null,
   businesses: [],
   activeBusiness: null,
@@ -92,11 +98,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isOnline, setIsOnline] = useState(true);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [lastSyncResult, setLastSyncResult] = useState<SyncResult | null>(null);
+  const [cloudSessionMissing, setCloudSessionMissing] = useState(false);
   const [dataRevision, setDataRevision] = useState(0);
+
   const wasOfflineRef = useRef(false);
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastForegroundSyncAtRef = useRef<number>(0);
 
   const isCloudSyncEnabled = isSupabaseConfigured();
+
+  const refreshCloudSessionStatus = useCallback(async (userId: string) => {
+    if (!isSupabaseConfigured()) {
+      setCloudSessionMissing(false);
+      return;
+    }
+    const active = await checkCloudSessionActive(userId);
+    setCloudSessionMissing(!active);
+  }, []);
 
   const loadUserWorkspace = useCallback(
     async (userId: string, preferredBizId?: string) => {
@@ -106,11 +124,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setUser(null);
         setBusinesses([]);
         setActiveBusiness(null);
+        setCloudSessionMissing(false);
         return null;
       }
 
       setUser(profile);
-      const bizList = await getBusinessesByUser(userId);
+      const [bizList] = await Promise.all([
+        getBusinessesByUser(userId),
+        refreshCloudSessionStatus(userId),
+      ]);
       setBusinesses(bizList);
 
       const savedBizId =
@@ -139,39 +161,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       return selected;
     },
-    []
+    [refreshCloudSessionStatus]
   );
 
   const runBidirectionalSync = useCallback(
-    async (businessId: string, userId: string): Promise<SyncResult> => {
-      const pushRes = await syncPendingData(businessId, userId);
-      let combinedRes = pushRes;
+    async (userId: string, businessId: string | null): Promise<SyncResult> => {
+      const outcome = await syncWorkspaceStep(userId, businessId);
+      setCloudSessionMissing(outcome.cloudSessionMissing);
+      setLastSyncResult(outcome.result);
+      setPendingSyncCount(outcome.result.pendingCount);
 
-      if (pushRes.status !== 'offline' && pushRes.status !== 'local_only') {
-        const pullRes = await pullCloudDataForUser(userId);
-        if (pullRes.status === 'synced' && pullRes.pulledRecords > 0) {
-          await loadUserWorkspace(userId, businessId);
-          setDataRevision((v) => v + 1);
-          combinedRes = {
-            ...pushRes,
-            pendingCount: await getPendingSyncCount(businessId),
-            message:
-              pushRes.syncedCount > 0
-                ? `${pushRes.message} Pulled ${pullRes.pulledRecords} cloud update(s).`
-                : `Pulled ${pullRes.pulledRecords} cloud update(s) across ${pullRes.pulledBusinesses} business(es).`,
-          };
-        } else if (pullRes.status === 'error' && pushRes.status === 'synced') {
-          combinedRes = {
-            ...pushRes,
-            status: 'error',
-            message: `${pushRes.message} (${pullRes.message})`,
-          };
-        }
+      if (outcome.shouldReloadWorkspace) {
+        await loadUserWorkspace(userId, businessId ?? undefined);
+        setDataRevision((v) => v + 1);
       }
 
-      setLastSyncResult(combinedRes);
-      setPendingSyncCount(combinedRes.pendingCount);
-      return combinedRes;
+      return outcome.result;
     },
     [loadUserWorkspace]
   );
@@ -184,11 +189,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const storedUserId = await loadSessionUserId();
         if (storedUserId && mounted) {
           const selectedBiz = await loadUserWorkspace(storedUserId);
-          if (selectedBiz && isSupabaseConfigured()) {
+          if (isSupabaseConfigured()) {
             NetInfo.fetch()
               .then(async (net) => {
                 if (net.isConnected && mounted) {
-                  await runBidirectionalSync(selectedBiz.id, storedUserId);
+                  lastForegroundSyncAtRef.current = Date.now();
+                  await runBidirectionalSync(storedUserId, selectedBiz?.id ?? null);
                 }
               })
               .catch(() => {});
@@ -207,20 +213,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [loadUserWorkspace, runBidirectionalSync]);
 
   const triggerSync = useCallback(async (): Promise<SyncResult | null> => {
-    if (!activeBusiness || !user) return null;
-    return runBidirectionalSync(activeBusiness.id, user.id);
+    if (!user) return null;
+    lastForegroundSyncAtRef.current = Date.now();
+    return runBidirectionalSync(user.id, activeBusiness?.id ?? null);
   }, [activeBusiness, user, runBidirectionalSync]);
 
   useEffect(() => {
     const unsubscribe = NetInfo.addEventListener((state) => {
       const connected = Boolean(state.isConnected);
       setIsOnline(connected);
-      if (connected && wasOfflineRef.current && activeBusiness && user) {
-        runBidirectionalSync(activeBusiness.id, user.id).catch(() => {});
+      if (connected && wasOfflineRef.current && user) {
+        lastForegroundSyncAtRef.current = Date.now();
+        runBidirectionalSync(user.id, activeBusiness?.id ?? null).catch(() => {});
       }
       wasOfflineRef.current = !connected;
     });
     return () => unsubscribe();
+  }, [activeBusiness, user, runBidirectionalSync]);
+
+  useEffect(() => {
+    const handleAppStateChange = (nextState: AppStateStatus) => {
+      if (nextState !== 'active' || !user || !isSupabaseConfigured()) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastForegroundSyncAtRef.current < FOREGROUND_SYNC_THROTTLE_MS) {
+        return;
+      }
+      lastForegroundSyncAtRef.current = now;
+      runBidirectionalSync(user.id, activeBusiness?.id ?? null).catch(() => {});
+    };
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+    return () => subscription.remove();
   }, [activeBusiness, user, runBidirectionalSync]);
 
   const notifyDataChanged = useCallback(() => {
@@ -239,17 +264,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           .then((res) => {
             setLastSyncResult(res);
             setPendingSyncCount(res.pendingCount);
+            if (res.status === 'local_only') {
+              refreshCloudSessionStatus(uid);
+            } else if (res.status === 'synced') {
+              setCloudSessionMissing(false);
+            }
           })
           .catch(() => {});
       }, 1500);
     }
-  }, [activeBusiness, isOnline, user]);
+  }, [activeBusiness, isOnline, user, refreshCloudSessionStatus]);
 
   const setSessionUser = useCallback(
     async (profile: UserProfile, preferredBusinessId?: string) => {
       await saveSessionUserId(profile.id);
-      await loadUserWorkspace(profile.id, preferredBusinessId);
+      const selected = await loadUserWorkspace(profile.id, preferredBusinessId);
       setDataRevision((v) => v + 1);
+
+      // Non-blocking background sync of historical customers/products/invoices/khata
+      if (isSupabaseConfigured()) {
+        NetInfo.fetch()
+          .then(async (net) => {
+            if (!net.isConnected) return;
+            const hasSession = await checkCloudSessionActive(profile.id);
+            setCloudSessionMissing(!hasSession);
+            if (!hasSession) return;
+
+            lastForegroundSyncAtRef.current = Date.now();
+            const pullRes = await pullCloudDataForUser(profile.id);
+            if (
+              pullRes.status === 'synced' &&
+              (pullRes.pulledRecords > 0 || pullRes.pulledBusinesses > 0)
+            ) {
+              await loadUserWorkspace(
+                profile.id,
+                selected?.id ?? preferredBusinessId
+              );
+              setDataRevision((v) => v + 1);
+            }
+          })
+          .catch(() => {});
+      }
     },
     [loadUserWorkspace]
   );
@@ -267,8 +322,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       await AsyncStorage.setItem(ACTIVE_BIZ_KEY, businessId);
       await loadUserWorkspace(user.id, businessId);
       setDataRevision((v) => v + 1);
+      if (isOnline && isSupabaseConfigured()) {
+        syncPendingData(businessId, user.id)
+          .then((res) => {
+            setLastSyncResult(res);
+            setPendingSyncCount(res.pendingCount);
+          })
+          .catch(() => {});
+      }
     },
-    [user, loadUserWorkspace]
+    [user, isOnline, loadUserWorkspace]
   );
 
   const logout = useCallback(async () => {
@@ -276,6 +339,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       clearTimeout(autoSyncTimerRef.current);
       autoSyncTimerRef.current = null;
     }
+    lastForegroundSyncAtRef.current = 0;
     const supabase = getSupabaseClient();
     if (supabase) {
       try {
@@ -293,6 +357,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     setGstSettings(null);
     setPendingSyncCount(0);
     setLastSyncResult(null);
+    setCloudSessionMissing(false);
   }, []);
 
   return (
@@ -300,6 +365,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       value={{
         isBootstrapping,
         isCloudSyncEnabled,
+        cloudSessionMissing,
         user,
         businesses,
         activeBusiness,

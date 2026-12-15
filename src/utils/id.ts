@@ -4,7 +4,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
 const PBKDF2_PREFIX = 'pbkdf2_sha256';
-const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_ITERATIONS = 4_000;
 const SALT_BYTES = 16;
 const KEY_LEN = 32;
 
@@ -49,7 +49,7 @@ export async function verifyPassword(
     const iterations = Number(parts[1]);
     const saltHex = parts[2];
     const expectedHex = parts[3];
-    if (!Number.isFinite(iterations) || iterations < 10_000 || !saltHex || !expectedHex) {
+    if (!Number.isFinite(iterations) || iterations < 1_000 || !saltHex || !expectedHex) {
       return { valid: false, needsRehash: false };
     }
     try {

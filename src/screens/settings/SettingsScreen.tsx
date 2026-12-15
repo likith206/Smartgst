@@ -31,6 +31,8 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
     user,
     activeBusiness,
     isOnline,
+    isCloudSyncEnabled,
+    cloudSessionMissing,
     pendingSyncCount,
     triggerSync,
     refreshBusinessData,
@@ -77,7 +79,7 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
     if (!activeBusiness) return;
     try {
       await exportFullBackupJson(activeBusiness.id);
-      Alert.alert('Backup Created', 'Backup file exported and ready to save.');
+      Alert.alert('Backup Created', 'Backup exported.');
     } catch {
       Alert.alert('Backup Failed', 'Could not export backup.');
     }
@@ -99,7 +101,7 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
       const content = await FileSystem.readAsStringAsync(asset.uri);
       await restoreBackupFromJson(content, user.id);
       await refreshBusinessData();
-      Alert.alert('Restored', 'Business backup restored successfully.');
+      Alert.alert('Restored', 'Backup restored.');
     } catch (err: any) {
       const msg =
         err?.message && !String(err.message).includes('/')
@@ -109,8 +111,19 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
     }
   };
 
+  const confirmCloudReauth = () => {
+    Alert.alert(
+      'Sign In to Cloud',
+      'Local data stays on this device. Sign in with your verified email to resume sync.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign In', onPress: logout },
+      ]
+    );
+  };
+
   const confirmLogout = () => {
-    Alert.alert('Logout', 'Are you sure you want to log out?', [
+    Alert.alert('Logout', 'Log out of your account?', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Logout', style: 'destructive', onPress: logout },
     ]);
@@ -124,30 +137,30 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
       {/* Business & Billing Config */}
       <AppCard>
         <Text style={[styles.secTitle, { color: c.primary }]}>
-          Business & GST Configuration
+          Business &amp; GST
         </Text>
         {[
           {
             title: 'Business Profiles',
-            sub: `${activeBusiness?.businessName || 'Setup'} (Switch or add multiple)`,
+            sub: activeBusiness?.businessName || 'Manage profiles',
             icon: 'business-outline' as const,
             onPress: () => navigation.navigate('BusinessProfiles'),
           },
           {
             title: 'GST Settings',
-            sub: 'Tax slabs, custom rates, inclusive/exclusive mode, round-off',
+            sub: 'Slabs, custom rates, round-off',
             icon: 'calculator-outline' as const,
             onPress: () => navigation.navigate('GstSettings'),
           },
           {
             title: 'Invoice, Bank & Signature',
-            sub: 'Prefix, templates, bank details, UPI, signature, terms',
+            sub: 'Prefix, template, bank, signature',
             icon: 'document-text-outline' as const,
             onPress: () => navigation.navigate('InvoiceSettings'),
           },
           {
             title: 'Payments & Dues',
-            sub: 'Manage pending payments and payment history',
+            sub: 'Pending dues & history',
             icon: 'wallet-outline' as const,
             onPress: () => navigation.navigate('Payments'),
           },
@@ -179,7 +192,7 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
               Dark Mode
             </Text>
             <Text style={{ color: c.textMuted, fontSize: 12 }}>
-              Switch between clean light and dark themes
+              App theme
             </Text>
           </View>
           <Switch value={colorMode === 'dark'} onValueChange={toggleTheme} />
@@ -189,20 +202,35 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
       {/* Offline & Cloud Sync */}
       <AppCard>
         <Text style={[styles.secTitle, { color: c.primary }]}>
-          Offline Mode & Cloud Sync
+          Cloud Sync
         </Text>
         <Text style={{ color: c.textSecondary, fontSize: 13, marginBottom: 10 }}>
           Connection: {isOnline ? 'Online' : 'Offline'} &bull; Pending records:{' '}
           {pendingSyncCount}
         </Text>
-        <AppButton
-          title="Sync Now"
-          icon="sync-outline"
-          variant="outline"
-          compact
-          loading={syncing}
-          onPress={handleSync}
-        />
+        {isCloudSyncEnabled && cloudSessionMissing ? (
+          <View style={[styles.syncWarnBox, { backgroundColor: c.warningBg }]}>
+            <Text style={{ color: c.warning, fontSize: 12.5, fontWeight: '700', marginBottom: 8 }}>
+              Cloud Sync Paused — Sign in again after email verification to sync across devices.
+            </Text>
+            <AppButton
+              title="Sign In to Cloud"
+              icon="log-in-outline"
+              variant="primary"
+              compact
+              onPress={confirmCloudReauth}
+            />
+          </View>
+        ) : (
+          <AppButton
+            title="Sync Now"
+            icon="sync-outline"
+            variant="outline"
+            compact
+            loading={syncing}
+            onPress={handleSync}
+          />
+        )}
       </AppCard>
 
       {/* Backup & Restore */}
@@ -286,5 +314,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  syncWarnBox: {
+    padding: 10,
+    borderRadius: 10,
   },
 });

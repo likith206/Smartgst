@@ -153,7 +153,7 @@ export const CustomerFormScreen: React.FC<Props> = ({ navigation, route }) => {
       >
         <AppCard>
           <AppInput
-            label="Customer / Party Name"
+            label="Customer Name"
             required
             value={name}
             onChangeText={setName}
@@ -161,22 +161,22 @@ export const CustomerFormScreen: React.FC<Props> = ({ navigation, route }) => {
             error={errors.name}
           />
           <AppInput
-            label="Mobile Number (Optional)"
+            label="Phone (Optional)"
             value={phone}
             onChangeText={setPhone}
-            placeholder="10-digit phone number (optional)"
+            placeholder="10-digit mobile"
             keyboardType="phone-pad"
             maxLength={13}
             error={errors.phone}
           />
           <AppInput
-            label="Customer GSTIN (Optional)"
+            label="GSTIN (Optional)"
             value={gstin}
             onChangeText={handleGstinChange}
             placeholder="e.g. 27ABCDE1234F1Z5"
             autoCapitalize="characters"
             maxLength={15}
-            helper="Optional for B2C customers. Auto-fills state for B2B GSTIN."
+            helper="Auto-fills state & company"
             error={errors.gstin}
           />
           <StatePickerField
@@ -201,7 +201,7 @@ export const CustomerFormScreen: React.FC<Props> = ({ navigation, route }) => {
                 setStateCode(matchedState.code);
               }
             }}
-            placeholder="Search street, area, city, or PIN..."
+            placeholder="Search address or PIN"
           />
           <AppInput
             label="Email (Optional)"

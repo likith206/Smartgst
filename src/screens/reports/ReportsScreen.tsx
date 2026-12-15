@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   ScrollView,
@@ -8,7 +8,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useApp } from '../../context/AppContext';
 import { AppButton, AppCard, AppInput } from '../../components/CommonUI';
@@ -310,19 +309,6 @@ export const ReportsScreen: React.FC = () => {
             </View>
           </View>
         </AppCard>
-
-        {/* Compliance Note */}
-        <View
-          style={[
-            styles.noteBox,
-            { backgroundColor: c.infoBg, borderColor: c.info },
-          ]}
-        >
-          <Ionicons name="information-circle-outline" size={16} color={c.info} />
-          <Text style={{ color: c.info, fontSize: 11.5, flex: 1 }}>
-            Reports are formatted for GST record review and transaction reconciliation. File returns directly on the official GST portal.
-          </Text>
-        </View>
 
         {/* Report Section Tabs */}
         <ScrollView
@@ -709,7 +695,7 @@ export const ReportsScreen: React.FC = () => {
           outstanding.length === 0 ? (
             <AppCard>
               <Text style={{ color: c.success, textAlign: 'center', fontWeight: '700' }}>
-                All invoices are fully paid!
+                No pending dues
               </Text>
             </AppCard>
           ) : (
@@ -776,15 +762,6 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   splitCol: { flex: 1, alignItems: 'center' },
-  noteBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
   rowBetween: {
     flexDirection: 'row',
     justifyContent: 'space-between',

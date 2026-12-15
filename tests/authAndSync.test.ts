@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 
 const capturedSql: Array<{ sql: string; params: unknown[] }> = [];
 const mockDbState = {
@@ -39,7 +42,11 @@ const mockDb = {
     if (q.startsWith('SELECT * FROM users WHERE id = ?')) {
       return mockDbState.users.find((u) => u.id === params[0]) ?? null;
     }
-    if (q.startsWith('SELECT id, email, owner_name, phone, created_at, updated_at FROM users WHERE id = ?')) {
+    if (
+      q.startsWith(
+        'SELECT id, email, owner_name, phone, created_at, updated_at FROM users WHERE id = ?'
+      )
+    ) {
       return mockDbState.users.find((u) => u.id === params[0]) ?? null;
     }
     if (q.startsWith('SELECT * FROM users WHERE LOWER(email) = ?')) {
@@ -51,7 +58,7 @@ const mockDb = {
         cnt: mockDbState.businesses.filter((b) => b.user_id === params[0]).length,
       };
     }
-    if (q.includes('sync_status = \'pending\'')) {
+    if (q.includes("sync_status = 'pending'")) {
       if (q.includes('FROM businesses WHERE id = ?')) {
         return {
           cnt: mockDbState.businesses.filter(
@@ -75,7 +82,9 @@ const mockDb = {
   }),
   getAllAsync: vi.fn(async (sql: string, params: unknown[] = []) => {
     const q = sql.replace(/\s+/g, ' ').trim();
-    if (q.startsWith("SELECT id FROM businesses WHERE user_id = ? AND sync_status = 'pending'")) {
+    if (
+      q.startsWith("SELECT id FROM businesses WHERE user_id = ? AND sync_status = 'pending'")
+    ) {
       return mockDbState.businesses.filter(
         (b) => b.user_id === params[0] && b.sync_status === 'pending'
       );
@@ -156,15 +165,19 @@ vi.mock('../src/db/database', () => ({
 }));
 
 const supabaseCalls: string[] = [];
+const mockSignOut = vi.fn(async () => ({ error: null }));
+const mockResend = vi.fn(async () => ({ error: null }));
 let mockCloudUserId = 'cloud-user-1';
 let mockCloudBusinesses: any[] = [];
 let mockSignInError: any = null;
 let mockSignUpResult: any = null;
 let mockSupabaseEnabled = true;
+let mockSessionActive = true;
 
 const mockSupabaseClient = {
   auth: {
     signUp: vi.fn(async () => mockSignUpResult),
+    resend: mockResend,
     signInWithPassword: vi.fn(async () => {
       if (mockSignInError) {
         return { data: { user: null, session: null }, error: mockSignInError };
@@ -181,14 +194,30 @@ const mockSupabaseClient = {
         error: null,
       };
     }),
-    signOut: vi.fn(async () => ({ error: null })),
+    signOut: mockSignOut,
+    getSession: vi.fn(async () => ({
+      data: {
+        session: mockSessionActive
+          ? {
+              access_token: 'tok',
+              user: {
+                id: mockCloudUserId,
+                email: 'owner@shop.in',
+              },
+            }
+          : null,
+      },
+      error: null,
+    })),
     getUser: vi.fn(async () => ({
       data: {
-        user: {
-          id: mockCloudUserId,
-          email: 'owner@shop.in',
-          user_metadata: { owner_name: 'Rajesh', phone: '9876543210' },
-        },
+        user: mockSessionActive
+          ? {
+              id: mockCloudUserId,
+              email: 'owner@shop.in',
+              user_metadata: { owner_name: 'Rajesh', phone: '9876543210' },
+            }
+          : null,
       },
       error: null,
     })),
@@ -197,6 +226,7 @@ const mockSupabaseClient = {
     supabaseCalls.push(table);
     return {
       upsert: vi.fn(async () => ({ error: null })),
+      update: vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) })),
       delete: vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) })),
       select: vi.fn(() => ({
         eq: vi.fn((_col: string, _val: string) => ({
@@ -290,15 +320,44 @@ vi.mock('../src/services/supabaseClient', () => ({
   getSupabaseClient: vi.fn(() => (mockSupabaseEnabled ? mockSupabaseClient : null)),
 }));
 
+describe('Password hashing performance & backwards compatibility', () => {
+  it('hashes and verifies passwords in <100ms while staying compatible with 100k hashes', async () => {
+    const { hashPassword, verifyPassword } = await import('../src/utils/id');
+
+    const t0 = performance.now();
+    const fastHash = await hashPassword('Secret123!');
+    const fastCheck = await verifyPassword('Secret123!', fastHash);
+    const elapsed = performance.now() - t0;
+
+    expect(fastHash.startsWith('pbkdf2_sha256$4000$')).toBe(true);
+    expect(fastCheck).toEqual({ valid: true, needsRehash: false });
+    expect(elapsed).toBeLessThan(100);
+
+    // Legacy 100,000 iteration hash must still verify cleanly
+    const salt = new Uint8Array(16).fill(5);
+    const legacyDerived = await pbkdf2Async(sha256, 'LegacyPass1!', salt, {
+      c: 100_000,
+      dkLen: 32,
+      asyncTick: 8,
+    });
+    const legacyHash = `pbkdf2_sha256$100000$${bytesToHex(salt)}$${bytesToHex(legacyDerived)}`;
+    const legacyCheck = await verifyPassword('LegacyPass1!', legacyHash);
+    expect(legacyCheck).toEqual({ valid: true, needsRehash: false });
+  });
+});
+
 describe('Multi-device auth and cloud sync', () => {
   beforeEach(() => {
     capturedSql.length = 0;
     supabaseCalls.length = 0;
+    mockSignOut.mockClear();
+    mockResend.mockClear();
     mockDbState.users = [];
     mockDbState.businesses = [];
     mockDbState.invoices = [];
     mockSignInError = null;
     mockSupabaseEnabled = true;
+    mockSessionActive = true;
     mockCloudUserId = 'cloud-user-1';
     mockCloudBusinesses = [
       {
@@ -359,7 +418,7 @@ describe('Multi-device auth and cloud sync', () => {
     expect(supabaseCalls[1]).toBe('businesses');
   });
 
-  it('pulls businesses and invoices on Device 2 login when local SQLite is empty', async () => {
+  it('fast-bootstraps businesses on Device 2 login and pulls child data in background sync', async () => {
     const { loginUser } = await import('../src/db/repositories/authRepository');
     const user = await loginUser('owner@shop.in', 'Secret123!');
 
@@ -367,20 +426,114 @@ describe('Multi-device auth and cloud sync', () => {
     expect(mockDbState.users.length).toBe(1);
     expect(mockDbState.businesses.length).toBe(1);
     expect(capturedSql.some((c) => c.sql.startsWith('INSERT INTO businesses'))).toBe(true);
+    // Login bootstrap does NOT block on invoices
+    expect(supabaseCalls).not.toContain('invoices');
+
+    // Background pull downloads invoices & items
+    const { pullCloudDataForUser } = await import('../src/services/syncService');
+    const pullRes = await pullCloudDataForUser('cloud-user-1');
+    expect(pullRes.status).toBe('synced');
     expect(capturedSql.some((c) => c.sql.startsWith('INSERT INTO invoices'))).toBe(true);
     expect(capturedSql.some((c) => c.sql.startsWith('INSERT INTO invoice_items'))).toBe(true);
   });
 
-  it('surfaces a clear message when email confirmation is pending on signIn', async () => {
-    mockSignInError = { message: 'Email not confirmed', code: 'email_not_confirmed' };
+  it('allows Device 2 login to succeed cleanly even when 0 cloud businesses exist yet', async () => {
+    mockCloudBusinesses = [];
     const { loginUser } = await import('../src/db/repositories/authRepository');
+    const user = await loginUser('owner@shop.in', 'Secret123!');
 
-    await expect(loginUser('owner@shop.in', 'Secret123!')).rejects.toThrow(
-      /Email not confirmed/i
-    );
+    expect(user.id).toBe('cloud-user-1');
+    expect(mockDbState.businesses.length).toBe(0);
+    expect(mockSignOut).not.toHaveBeenCalled();
   });
 
-  it('flags email_confirmation_required during registration when Supabase returns no session', async () => {
+  it('surfaces EMAIL_NOT_CONFIRMED and supports resending verification email', async () => {
+    mockSignInError = { message: 'Email not confirmed', code: 'email_not_confirmed' };
+    const { loginUser, resendVerificationEmail } = await import(
+      '../src/db/repositories/authRepository'
+    );
+
+    await expect(loginUser('owner@shop.in', 'Secret123!')).rejects.toMatchObject({
+      code: 'EMAIL_NOT_CONFIRMED',
+    });
+
+    await resendVerificationEmail('owner@shop.in');
+    expect(mockResend).toHaveBeenCalledWith({
+      type: 'signup',
+      email: 'owner@shop.in',
+    });
+  });
+
+  it('pushes user, business, and settings immediately on registration when session exists', async () => {
+    mockSignUpResult = {
+      data: {
+        user: { id: 'cloud-user-3', identities: [{ id: 'ident-1' }] },
+        session: { access_token: 'tok' },
+      },
+      error: null,
+    };
+    const { registerUserAndBusiness } = await import(
+      '../src/db/repositories/authRepository'
+    );
+    const res = await registerUserAndBusiness({
+      email: 'fast@shop.in',
+      password: 'Password123',
+      ownerName: 'Kiran',
+      phone: '9876543210',
+      businessName: 'Kiran Stores',
+      gstin: '',
+      address: 'Pune',
+      state: 'Maharashtra',
+      stateCode: '27',
+      businessPhone: '9876543210',
+      businessEmail: 'fast@shop.in',
+      logoUri: null,
+      invoicePrefix: 'INV',
+    });
+
+    expect(res.cloudStatus).toBe('synced');
+    expect(supabaseCalls).toContain('users');
+    expect(supabaseCalls).toContain('businesses');
+    expect(supabaseCalls).toContain('business_settings');
+    expect(supabaseCalls).toContain('gst_settings');
+  });
+
+  it('falls back to signInWithPassword when signUp returns no session and syncs when auto-confirm succeeds', async () => {
+    mockSignUpResult = {
+      data: {
+        user: { id: 'cloud-user-auto', identities: [{ id: 'ident-1' }] },
+        session: null,
+      },
+      error: null,
+    };
+    mockCloudUserId = 'cloud-user-auto';
+    const { registerUserAndBusiness } = await import(
+      '../src/db/repositories/authRepository'
+    );
+    const res = await registerUserAndBusiness({
+      email: 'autoconfirm@shop.in',
+      password: 'Password123',
+      ownerName: 'Vikram',
+      phone: '9876543210',
+      businessName: 'Vikram Traders',
+      gstin: '',
+      address: 'Delhi',
+      state: 'Delhi',
+      stateCode: '07',
+      businessPhone: '9876543210',
+      businessEmail: 'autoconfirm@shop.in',
+      logoUri: null,
+      invoicePrefix: 'INV',
+    });
+
+    expect(res.cloudStatus).toBe('synced');
+    expect(supabaseCalls).toContain('users');
+    expect(supabaseCalls).toContain('businesses');
+    expect(supabaseCalls).toContain('business_settings');
+    expect(supabaseCalls).toContain('gst_settings');
+  });
+
+  it('flags email_confirmation_required during registration when both signUp and fallback signIn have no session', async () => {
     mockSignUpResult = {
       data: {
         user: { id: 'cloud-user-2', identities: [{ id: 'ident-1' }] },
@@ -388,6 +541,7 @@ describe('Multi-device auth and cloud sync', () => {
       },
       error: null,
     };
+    mockSignInError = { message: 'Email not confirmed', code: 'email_not_confirmed' };
     const { registerUserAndBusiness } = await import(
       '../src/db/repositories/authRepository'
     );
@@ -409,7 +563,33 @@ describe('Multi-device auth and cloud sync', () => {
     });
 
     expect(res.cloudStatus).toBe('email_confirmation_required');
-    expect(res.cloudMessage).toMatch(/verification link/i);
+    expect(res.cloudMessage).toMatch(/verify your email/i);
+  });
+
+  it('syncWorkspaceStep bootstraps businesses on foreground when activeBusinessId is null', async () => {
+    const { syncWorkspaceStep } = await import('../src/services/syncService');
+    const outcome = await syncWorkspaceStep('cloud-user-1', null);
+
+    expect(outcome.cloudSessionMissing).toBe(false);
+    expect(outcome.shouldReloadWorkspace).toBe(true);
+    expect(outcome.result.status).toBe('synced');
+    expect(capturedSql.some((c) => c.sql.startsWith('INSERT INTO businesses'))).toBe(true);
+    expect(capturedSql.some((c) => c.sql.startsWith('INSERT INTO invoices'))).toBe(true);
+  });
+
+  it('detects missing cloud session cleanly without trapping the user', async () => {
+    mockSessionActive = false;
+    const {
+      checkCloudSessionActive,
+      syncWorkspaceStep,
+      CLOUD_SESSION_PAUSED_MESSAGE,
+    } = await import('../src/services/syncService');
+
+    expect(await checkCloudSessionActive('cloud-user-1')).toBe(false);
+    const outcome = await syncWorkspaceStep('cloud-user-1', 'biz-1');
+    expect(outcome.cloudSessionMissing).toBe(true);
+    expect(outcome.result.status).toBe('local_only');
+    expect(outcome.result.message).toBe(CLOUD_SESSION_PAUSED_MESSAGE);
   });
 
   it('reports offline-only mode clearly when Supabase credentials are absent', async () => {

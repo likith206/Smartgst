@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -57,7 +57,7 @@ export const PaymentsScreen: React.FC = () => {
     if (!activeBusiness) return;
     Alert.alert(
       'Mark Invoice Paid',
-      `Confirm receiving ${formatINR(inv.balanceDue)} for ${inv.invoiceNumber}?`,
+      `Record ${formatINR(inv.balanceDue)} for ${inv.invoiceNumber}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -140,7 +140,7 @@ export const PaymentsScreen: React.FC = () => {
             <EmptyState
               icon="checkmark-done-circle-outline"
               title="All Payments Settled"
-              subtitle="You have no pending customer dues right now."
+              subtitle="No pending dues"
             />
           }
           renderItem={({ item }) => (
@@ -197,7 +197,7 @@ export const PaymentsScreen: React.FC = () => {
             <EmptyState
               icon="wallet-outline"
               title="No Payments Recorded"
-              subtitle="Payments collected against invoices will show up here."
+              subtitle="Recorded payments appear here"
             />
           }
           renderItem={({ item }) => (

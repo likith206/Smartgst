@@ -117,7 +117,6 @@ export async function exportReportPdf(params: {
   h2 { margin: 14px 0 6px 0; color: #0F294A; font-size: 12.5px; border-bottom: 1.5px solid #0F294A; padding-bottom: 3px; }
   h2.register-heading { color: #0F766E; border-bottom-color: #0F766E; margin-top: 8px; }
   .meta { color: #475569; margin-bottom: 8px; font-size: 10.5px; }
-  .note { background: #FEF3C7; border: 1px solid #F59E0B; padding: 6px 8px; border-radius: 4px; margin-bottom: 10px; font-size: 9.5px; }
   .cards { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
   .card { border: 1px solid #CBD5E1; border-radius: 6px; padding: 8px 12px; min-width: 125px; }
   .card-label { font-size: 9.5px; color: #64748B; text-transform: uppercase; }
@@ -141,7 +140,6 @@ export async function exportReportPdf(params: {
 <body>
   <h1>${escapeHtml(business.businessName)} - ${escapeHtml(title)}</h1>
   <div class="meta">GSTIN: ${escapeHtml(business.gstin || 'Unregistered')} | Period: ${escapeHtml(formatDisplayDate(startDate))} to ${escapeHtml(formatDisplayDate(endDate))}</div>
-  <div class="note">For GST record review and transaction reconciliation only. Submit returns via official GST portal or authorized GSP.</div>
 
   <h2 class="register-heading">Invoice Register</h2>
   <table class="register-table">
@@ -309,7 +307,6 @@ export async function exportReportExcel(params: {
         ['Business', business.businessName],
         ['GSTIN', business.gstin || 'Unregistered'],
         ['Period', `${startDate} to ${endDate}`],
-        ['Note', 'For GST record review and reconciliation only'],
         [],
         ['Metric', 'Amount / Count'],
         ['Total Invoices', sales.totalInvoices],

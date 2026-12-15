@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
@@ -175,7 +175,7 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
       {txs.length === 0 ? (
         <AppCard>
           <Text style={{ color: c.textMuted, textAlign: 'center' }}>
-            No stock movements recorded yet.
+            No stock movements yet
           </Text>
         </AppCard>
       ) : (

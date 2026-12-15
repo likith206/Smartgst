@@ -146,14 +146,14 @@ export const GstSettingsScreen: React.FC<Props> = ({ navigation }) => {
               Allow Custom GST Rates
             </Text>
             <Text style={{ color: c.textMuted, fontSize: 12 }}>
-              Permit entering non-standard rates like 1.5% or 7.5%
+              Allow non-standard GST rates
             </Text>
           </View>
           <Switch value={allowCustomRates} onValueChange={setAllowCustomRates} />
         </View>
 
         <AppInput
-          label="Maximum Allowed Custom GST Rate (%)"
+          label="Max Custom GST Rate (%)"
           value={maxCustomRate}
           onChangeText={setMaxCustomRate}
           keyboardType="decimal-pad"
@@ -193,10 +193,10 @@ export const GstSettingsScreen: React.FC<Props> = ({ navigation }) => {
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: c.text, fontWeight: '700' }}>
-              Auto Round-Off Payable Amount
+              Auto Round-Off
             </Text>
             <Text style={{ color: c.textMuted, fontSize: 12 }}>
-              Round final invoice total to nearest rupee
+              Round total to nearest rupee
             </Text>
           </View>
           <Switch value={enableRoundOff} onValueChange={setEnableRoundOff} />
@@ -205,10 +205,10 @@ export const GstSettingsScreen: React.FC<Props> = ({ navigation }) => {
 
       <AppCard>
         <Text style={[styles.secTitle, { color: c.primary }]}>
-          Company GSTIN Auto-Fill (Optional)
+          GSTIN Auto-Fill (Optional)
         </Text>
         <Text style={{ color: c.textMuted, fontSize: 12, marginBottom: 10 }}>
-          Saved customers & past invoices auto-fill offline automatically. To auto-fill brand-new GSTINs with live company name & address, enter a free API key (e.g. gstinapi.in or gstincheck.co.in).
+          Optional key for live GSTIN lookup
         </Text>
         <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
           {(
@@ -246,7 +246,7 @@ export const GstSettingsScreen: React.FC<Props> = ({ navigation }) => {
           label="GSTIN API Key"
           value={gstinApiKey}
           onChangeText={setGstinApiKey}
-          placeholder="Paste your API key here"
+          placeholder="Optional key for live GSTIN lookup"
           autoCapitalize="none"
           autoCorrect={false}
         />

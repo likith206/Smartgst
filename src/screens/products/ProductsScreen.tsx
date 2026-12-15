@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FlatList,
   StyleSheet,
@@ -80,7 +80,7 @@ export const ProductsScreen: React.FC = () => {
           <TextInput
             value={search}
             onChangeText={setSearch}
-            placeholder="Search by product name, code, or HSN..."
+            placeholder="Search name, code, or HSN"
             placeholderTextColor={c.textMuted}
             style={[styles.searchInput, { color: c.text }]}
           />
@@ -137,8 +137,8 @@ export const ProductsScreen: React.FC = () => {
         ListEmptyComponent={
           <EmptyState
             icon="cube-outline"
-            title="No Products Yet"
-            subtitle="Add your products or services with HSN/SAC codes and GST rates for 1-tap billing."
+            title="No Products"
+            subtitle="Add items with HSN & GST rates"
             actionTitle="Add Product"
             onAction={() => navigation.navigate('ProductForm')}
           />

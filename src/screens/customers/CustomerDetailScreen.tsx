@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   ScrollView,
@@ -56,7 +56,7 @@ export const CustomerDetailScreen: React.FC<Props> = ({ navigation, route }) => 
     if (!activeBusiness) return;
     Alert.alert(
       'Delete Customer',
-      'Remove this customer from active list? Past invoices will remain safe.',
+      'Delete customer? Past invoices stay intact.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -173,7 +173,7 @@ export const CustomerDetailScreen: React.FC<Props> = ({ navigation, route }) => 
       {history.invoices.length === 0 ? (
         <AppCard>
           <Text style={{ color: c.textMuted, textAlign: 'center' }}>
-            No invoices for this customer yet.
+            No invoices yet
           </Text>
         </AppCard>
       ) : (

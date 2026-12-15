@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
-  Linking,
   Modal,
   ScrollView,
   StyleSheet,
@@ -23,7 +22,6 @@ import {
   cancelInvoice,
   getAuditLogsForInvoice,
   getInvoiceWithItems,
-  getPaymentsForInvoice,
   recordPayment,
 } from '../../db/repositories/invoiceRepository';
 import {
@@ -34,7 +32,7 @@ import {
   shareInvoiceViaWhatsApp,
 } from '../../services/pdfService';
 import { PAYMENT_MODES } from '../../constants/indianStates';
-import { AuditLog, InvoiceWithItems, Payment } from '../../types/models';
+import { AuditLog, InvoiceWithItems } from '../../types/models';
 import { formatDisplayDate, todayISO } from '../../utils/dateUtils';
 import { amountInWordsINR, formatINR } from '../../utils/numberToWords';
 import { MainStackParamList } from '../../navigation/types';
@@ -54,7 +52,6 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
   const { invoiceId } = route.params;
 
   const [invoice, setInvoice] = useState<InvoiceWithItems | null>(null);
-  const [payments, setPayments] = useState<Payment[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -73,12 +70,10 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     if (!activeBusiness) return;
     Promise.all([
       getInvoiceWithItems(activeBusiness.id, invoiceId),
-      getPaymentsForInvoice(activeBusiness.id, invoiceId),
       getAuditLogsForInvoice(activeBusiness.id, invoiceId),
-    ]).then(([inv, pays, logs]) => {
+    ]).then(([inv, logs]) => {
       if (!active) return;
       setInvoice(inv);
-      setPayments(pays);
       setAudits(logs);
       if (inv) setPayAmount(String(inv.balanceDue));
     });
@@ -105,7 +100,7 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
       if (action === 'download') {
         Alert.alert(
           'Invoice PDF Generated',
-          `Saved to app documents as ${invoice.invoiceNumber}.pdf`,
+          `Saved ${invoice.invoiceNumber}.pdf`,
           [
             {
               text: 'Share / Save Copy',
@@ -151,24 +146,6 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     }
   };
 
-  const handleSendReminder = async () => {
-    if (!invoice || !activeBusiness) return;
-    const text = `Dear ${invoice.customerName}, gentle reminder for Invoice ${invoice.invoiceNumber} dated ${formatDisplayDate(invoice.invoiceDate)} from ${activeBusiness.businessName}. Balance due: ${formatINR(invoice.balanceDue)}. Thank you!`;
-    const phone = (invoice.customerPhone || '').replace(/\D/g, '');
-    const waUrl =
-      phone.length === 10
-        ? `whatsapp://send?phone=91${phone}&text=${encodeURIComponent(text)}`
-        : `whatsapp://send?text=${encodeURIComponent(text)}`;
-    const canWa = await Linking.canOpenURL(waUrl);
-    if (canWa) {
-      await Linking.openURL(waUrl);
-    } else if (phone) {
-      await Linking.openURL(`sms:${phone}?body=${encodeURIComponent(text)}`);
-    } else {
-      Alert.alert('Payment Reminder', text);
-    }
-  };
-
   const handleCancelInvoice = async () => {
     if (!invoice || !activeBusiness) return;
     try {
@@ -182,7 +159,7 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
       notifyDataChanged();
       Alert.alert(
         'Invoice Cancelled',
-        'Invoice marked as cancelled and linked product stock restored.'
+        'Invoice cancelled and stock restored.'
       );
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Could not cancel invoice.');
@@ -545,7 +522,7 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
               Cancel Invoice {invoice.invoiceNumber}
             </Text>
             <Text style={{ color: c.textSecondary, marginBottom: 12 }}>
-              This marks the invoice as cancelled in the audit trail and restores product stock automatically.
+              Marks invoice cancelled and restores stock.
             </Text>
             <AppInput
               label="Cancellation Reason"

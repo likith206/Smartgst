@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -25,7 +25,7 @@ import {
   printInvoicePdf,
   shareInvoicePdf,
 } from '../../services/pdfService';
-import { Invoice, InvoicePaymentStatus } from '../../types/models';
+import { Invoice } from '../../types/models';
 import {
   formatDisplayDate,
   startOfMonthISO,
@@ -43,7 +43,6 @@ export const BillHistoryScreen: React.FC = () => {
   const c = theme.colors;
 
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<'all' | InvoicePaymentStatus>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'month'>('all');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
 
@@ -61,7 +60,7 @@ export const BillHistoryScreen: React.FC = () => {
     }
     listInvoices(activeBusiness.id, {
       search,
-      status,
+      status: 'all',
       startDate,
       endDate,
     }).then((rows) => {
@@ -70,7 +69,7 @@ export const BillHistoryScreen: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [activeBusiness, search, status, dateFilter, dataRevision]);
+  }, [activeBusiness, search, dateFilter, dataRevision]);
 
   const handleQuickPdf = async (
     invoiceId: string,
@@ -134,7 +133,7 @@ export const BillHistoryScreen: React.FC = () => {
           <TextInput
             value={search}
             onChangeText={setSearch}
-            placeholder="Search invoice # or customer name..."
+            placeholder="Search invoice # or customer"
             placeholderTextColor={c.textMuted}
             style={[styles.searchInput, { color: c.text }]}
           />
@@ -183,8 +182,8 @@ export const BillHistoryScreen: React.FC = () => {
         ListEmptyComponent={
           <EmptyState
             icon="receipt-outline"
-            title="No Invoices Found"
-            subtitle="Generated GST bills will appear here for instant download and sharing."
+            title="No Invoices"
+            subtitle="Created invoices appear here"
             actionTitle="Create Invoice"
             onAction={() => navigation.navigate('CreateInvoice')}
           />

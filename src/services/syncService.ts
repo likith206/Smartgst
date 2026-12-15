@@ -1,6 +1,8 @@
 import NetInfo from '@react-native-community/netinfo';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient, User as SupabaseAuthUser } from '@supabase/supabase-js';
+import type { SQLiteDatabase } from 'expo-sqlite';
 import { getDatabase, runInTransaction } from '../db/database';
+import type { Business, UserProfile } from '../types/models';
 import { nowISO } from '../utils/dateUtils';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient';
 
@@ -19,10 +21,29 @@ export interface PullResult {
 }
 
 export const OFFLINE_ONLY_SYNC_MESSAGE =
-  'Offline-only mode: Cloud sync is not configured in this build (Supabase credentials missing in .env). Accounts & data stay on this device only.';
+  'Offline-only mode: Cloud sync is not configured in this build.';
+
+export const CLOUD_SESSION_PAUSED_MESSAGE =
+  'Cloud Sync Paused: Sign in again after email verification to sync across devices.';
 
 let isSyncRunning = false;
 let isPullRunning = false;
+
+export async function checkCloudSessionActive(userId: string): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !isSupabaseConfigured()) {
+    return false;
+  }
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data.session?.user) {
+      return false;
+    }
+    return data.session.user.id === userId;
+  } catch {
+    return false;
+  }
+}
 
 export async function getPendingSyncCount(businessId: string): Promise<number> {
   const db = await getDatabase();
@@ -58,7 +79,8 @@ export async function getPendingSyncCount(businessId: string): Promise<number> {
  */
 export async function ensureCloudUserProfile(
   userId: string,
-  clientOverride?: SupabaseClient
+  clientOverride?: SupabaseClient,
+  authUserOverride?: SupabaseAuthUser
 ): Promise<{ ok: boolean; error?: string }> {
   const supabase = clientOverride ?? getSupabaseClient();
   if (!supabase || !isSupabaseConfigured()) {
@@ -66,8 +88,14 @@ export async function ensureCloudUserProfile(
   }
 
   try {
-    const { data: authData, error: authErr } = await supabase.auth.getUser();
-    if (authErr || !authData.user || authData.user.id !== userId) {
+    let authUser = authUserOverride;
+    if (!authUser) {
+      const { data: authData, error: authErr } = await supabase.auth.getUser();
+      if (authErr || !authData.user || authData.user.id !== userId) {
+        return { ok: false, error: 'Active cloud session not found.' };
+      }
+      authUser = authData.user;
+    } else if (authUser.id !== userId) {
       return { ok: false, error: 'Active cloud session not found.' };
     }
 
@@ -84,7 +112,7 @@ export async function ensureCloudUserProfile(
     ]);
 
     const now = nowISO();
-    const email = (localUser?.email || authData.user.email || '').trim().toLowerCase();
+    const email = (localUser?.email || authUser.email || '').trim().toLowerCase();
     if (!email) {
       return { ok: false, error: 'Authenticated user has no email address.' };
     }
@@ -92,11 +120,11 @@ export async function ensureCloudUserProfile(
     const ownerName =
       (localUser?.owner_name && localUser.owner_name !== 'Business Owner'
         ? localUser.owner_name
-        : (authData.user.user_metadata?.owner_name as string) || localUser?.owner_name) ||
+        : (authUser.user_metadata?.owner_name as string) || localUser?.owner_name) ||
       'Business Owner';
     const phone =
       localUser?.phone ||
-      (authData.user.user_metadata?.phone as string) ||
+      (authUser.user_metadata?.phone as string) ||
       '';
 
     const { error } = await supabase.from('users').upsert(
@@ -112,11 +140,179 @@ export async function ensureCloudUserProfile(
     );
 
     if (error) {
+      // Handle existing row or email uniqueness conflict cleanly without blocking business sync
+      const { data: existingById } = await supabase
+        .from('users')
+        .select('id')
+        .eq('id', userId)
+        .maybeSingle();
+      if (existingById) {
+        await supabase
+          .from('users')
+          .update({
+            owner_name: ownerName.trim(),
+            phone: phone.trim(),
+            updated_at: localUser?.updated_at || now,
+          })
+          .eq('id', userId);
+        return { ok: true };
+      }
+
+      const msg = (error.message || '').toLowerCase();
+      if (error.code === '23505' || msg.includes('duplicate') || msg.includes('unique')) {
+        // Fallback insert with distinct placeholder email if another legacy row claimed that email
+        const fallbackRes = await supabase.from('users').upsert(
+          {
+            id: userId,
+            email: `${userId}+${email}`,
+            owner_name: ownerName.trim(),
+            phone: phone.trim(),
+            created_at: localUser?.created_at || now,
+            updated_at: localUser?.updated_at || now,
+          },
+          { onConflict: 'id' }
+        );
+        if (!fallbackRes.error) {
+          return { ok: true };
+        }
+      }
       return { ok: false, error: error.message };
     }
     return { ok: true };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Unable to sync user profile.' };
+  }
+}
+
+/**
+ * Fast initial cloud push immediately after account + business registration.
+ * Avoids scanning unrelated SQLite tables so registration stays under 1-2s.
+ */
+export async function pushInitialRegistrationData(params: {
+  user: UserProfile;
+  business: Business;
+  settingsId: string;
+  gstSettingsId: string;
+  clientOverride?: SupabaseClient;
+  authUserOverride?: SupabaseAuthUser;
+}): Promise<SyncResult> {
+  const { user, business, settingsId, gstSettingsId } = params;
+  const supabase = params.clientOverride ?? getSupabaseClient();
+  if (!supabase || !isSupabaseConfigured()) {
+    return {
+      syncedCount: 0,
+      pendingCount: 3,
+      status: 'local_only',
+      message: OFFLINE_ONLY_SYNC_MESSAGE,
+    };
+  }
+
+  try {
+    const userEnsure = await ensureCloudUserProfile(
+      user.id,
+      supabase,
+      params.authUserOverride
+    );
+    if (!userEnsure.ok) {
+      return {
+        syncedCount: 0,
+        pendingCount: 3,
+        status: 'error',
+        message: userEnsure.error || 'Unable to sync user profile.',
+      };
+    }
+
+    const { error: bizErr } = await supabase.from('businesses').upsert(
+      {
+        id: business.id,
+        user_id: user.id,
+        business_name: business.businessName,
+        owner_name: business.ownerName,
+        gstin: business.gstin,
+        address: business.address,
+        state: business.state,
+        state_code: business.stateCode,
+        phone: business.phone,
+        email: business.email,
+        invoice_prefix: business.invoicePrefix,
+        next_invoice_number: business.nextInvoiceNumber,
+        is_default: business.isDefault,
+        sync_id: business.syncId,
+        created_at: business.createdAt,
+        updated_at: business.updatedAt,
+      },
+      { onConflict: 'sync_id' }
+    );
+
+    if (bizErr) {
+      return {
+        syncedCount: 0,
+        pendingCount: 3,
+        status: 'error',
+        message: bizErr.message || 'Unable to sync business profile.',
+      };
+    }
+
+    const [bsRes, gsRes] = await Promise.all([
+      supabase.from('business_settings').upsert(
+        {
+          id: settingsId,
+          business_id: business.id,
+          invoice_template: 'classic',
+          updated_at: business.updatedAt,
+        },
+        { onConflict: 'business_id' }
+      ),
+      supabase.from('gst_settings').upsert(
+        {
+          id: gstSettingsId,
+          business_id: business.id,
+          enabled_rates: [0, 5, 12, 18, 28],
+          allow_custom_rates: true,
+          max_custom_rate: 100,
+          default_tax_mode: 'exclusive',
+          enable_round_off: true,
+          updated_at: business.updatedAt,
+        },
+        { onConflict: 'business_id' }
+      ),
+    ]);
+
+    await runInTransaction(async (db) => {
+      await db.runAsync("UPDATE businesses SET sync_status = 'synced' WHERE id = ?", [
+        business.id,
+      ]);
+      if (!bsRes.error) {
+        await db.runAsync(
+          "UPDATE business_settings SET sync_status = 'synced' WHERE id = ?",
+          [settingsId]
+        );
+      }
+      if (!gsRes.error) {
+        await db.runAsync(
+          "UPDATE gst_settings SET sync_status = 'synced' WHERE id = ?",
+          [gstSettingsId]
+        );
+      }
+    });
+
+    const failedSettings = (bsRes.error ? 1 : 0) + (gsRes.error ? 1 : 0);
+    return {
+      syncedCount: 3 - failedSettings,
+      pendingCount: failedSettings,
+      status: failedSettings > 0 ? 'error' : 'synced',
+      message:
+        failedSettings > 0
+          ? 'Business synced; settings will retry in background.'
+          : 'Account synced to cloud.',
+    };
+  } catch {
+    return {
+      syncedCount: 0,
+      pendingCount: 3,
+      status: 'error',
+      message: 'Cloud sync will retry automatically.',
+    };
   }
 }
 
@@ -168,7 +364,7 @@ export async function syncPendingData(
         syncedCount: 0,
         pendingCount,
         status: 'local_only',
-        message: 'Sign in with a verified cloud account to sync to Supabase.',
+        message: CLOUD_SESSION_PAUSED_MESSAGE,
       };
     }
 
@@ -194,7 +390,7 @@ export async function syncPendingData(
     }
 
     // 0. Ensure public.users row exists before pushing businesses (FK requirement)
-    const userEnsure = await ensureCloudUserProfile(cloudUserId, supabase);
+    const userEnsure = await ensureCloudUserProfile(cloudUserId, supabase, authData.user);
     if (!userEnsure.ok) {
       return {
         syncedCount: 0,
@@ -596,6 +792,304 @@ export async function syncPendingData(
   }
 }
 
+async function upsertWorkspaceRowsInTx(
+  db: SQLiteDatabase,
+  userId: string,
+  cloudUser: any | null,
+  cloudBusinesses: any[],
+  bizSettingsRows: any[],
+  gstSettingsRows: any[]
+): Promise<number> {
+  let changes = 0;
+
+  if (cloudUser) {
+    const localUser = await db.getFirstAsync<{ updated_at: string; owner_name: string }>(
+      'SELECT updated_at, owner_name FROM users WHERE id = ?',
+      [userId]
+    );
+    if (
+      localUser &&
+      (localUser.owner_name === 'Business Owner' ||
+        (cloudUser.updated_at && cloudUser.updated_at >= localUser.updated_at))
+    ) {
+      await db.runAsync(
+        'UPDATE users SET owner_name = ?, phone = ?, updated_at = ? WHERE id = ?',
+        [
+          cloudUser.owner_name || localUser.owner_name,
+          cloudUser.phone ?? '',
+          cloudUser.updated_at || nowISO(),
+          userId,
+        ]
+      );
+    }
+  }
+
+  for (const b of cloudBusinesses) {
+    const res = await db.runAsync(
+      `INSERT INTO businesses (
+        id, user_id, business_name, owner_name, gstin, address, state, state_code,
+        phone, email, logo_uri, signature_uri, invoice_prefix, next_invoice_number,
+        is_default, sync_id, sync_status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        business_name = excluded.business_name,
+        owner_name = excluded.owner_name,
+        gstin = excluded.gstin,
+        address = excluded.address,
+        state = excluded.state,
+        state_code = excluded.state_code,
+        phone = excluded.phone,
+        email = excluded.email,
+        logo_uri = COALESCE(NULLIF(excluded.logo_uri, ''), businesses.logo_uri),
+        signature_uri = COALESCE(NULLIF(excluded.signature_uri, ''), businesses.signature_uri),
+        invoice_prefix = excluded.invoice_prefix,
+        next_invoice_number = CASE
+          WHEN excluded.next_invoice_number > businesses.next_invoice_number
+          THEN excluded.next_invoice_number
+          ELSE businesses.next_invoice_number
+        END,
+        is_default = excluded.is_default,
+        sync_status = 'synced',
+        updated_at = excluded.updated_at
+      WHERE businesses.sync_status != 'pending' OR excluded.updated_at > businesses.updated_at`,
+      [
+        b.id,
+        b.user_id,
+        b.business_name,
+        b.owner_name,
+        b.gstin ?? '',
+        b.address,
+        b.state,
+        b.state_code,
+        b.phone,
+        b.email ?? '',
+        b.logo_uri ?? null,
+        b.signature_uri ?? null,
+        b.invoice_prefix ?? 'INV',
+        b.next_invoice_number ?? 1,
+        b.is_default ? 1 : 0,
+        b.sync_id,
+        b.created_at,
+        b.updated_at,
+      ]
+    );
+    changes += res.changes;
+  }
+
+  for (const bs of bizSettingsRows) {
+    const res = await db.runAsync(
+      `INSERT INTO business_settings (
+        id, business_id, invoice_template, bank_name, account_number,
+        ifsc_code, upi_id, default_payment_terms, terms_and_conditions,
+        sync_status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?)
+      ON CONFLICT(business_id) DO UPDATE SET
+        invoice_template = excluded.invoice_template,
+        bank_name = excluded.bank_name,
+        account_number = excluded.account_number,
+        ifsc_code = excluded.ifsc_code,
+        upi_id = excluded.upi_id,
+        default_payment_terms = excluded.default_payment_terms,
+        terms_and_conditions = excluded.terms_and_conditions,
+        sync_status = 'synced',
+        updated_at = excluded.updated_at
+      WHERE business_settings.sync_status != 'pending' OR excluded.updated_at > business_settings.updated_at`,
+      [
+        bs.id,
+        bs.business_id,
+        bs.invoice_template ?? 'classic',
+        bs.bank_name ?? '',
+        bs.account_number ?? '',
+        bs.ifsc_code ?? '',
+        bs.upi_id ?? '',
+        bs.default_payment_terms ?? 'Due on receipt',
+        bs.terms_and_conditions ??
+          '1. Goods once sold will not be taken back.\n2. Subject to local jurisdiction.',
+        bs.updated_at,
+      ]
+    );
+    changes += res.changes;
+  }
+
+  for (const gs of gstSettingsRows) {
+    const ratesJson = JSON.stringify(
+      Array.isArray(gs.enabled_rates) && gs.enabled_rates.length > 0
+        ? gs.enabled_rates
+        : [0, 5, 12, 18, 28]
+    );
+    const res = await db.runAsync(
+      `INSERT INTO gst_settings (
+        id, business_id, enabled_rates, allow_custom_rates, max_custom_rate,
+        default_tax_mode, enable_round_off, sync_status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'synced', ?)
+      ON CONFLICT(business_id) DO UPDATE SET
+        enabled_rates = excluded.enabled_rates,
+        allow_custom_rates = excluded.allow_custom_rates,
+        max_custom_rate = excluded.max_custom_rate,
+        default_tax_mode = excluded.default_tax_mode,
+        enable_round_off = excluded.enable_round_off,
+        sync_status = 'synced',
+        updated_at = excluded.updated_at
+      WHERE gst_settings.sync_status != 'pending' OR excluded.updated_at > gst_settings.updated_at`,
+      [
+        gs.id,
+        gs.business_id,
+        ratesJson,
+        gs.allow_custom_rates === false ? 0 : 1,
+        gs.max_custom_rate ?? 100,
+        gs.default_tax_mode ?? 'exclusive',
+        gs.enable_round_off === false ? 0 : 1,
+        gs.updated_at,
+      ]
+    );
+    changes += res.changes;
+  }
+
+  return changes;
+}
+
+/**
+ * Fast login bootstrap: downloads only the user profile, businesses, and
+ * business/GST settings so Device 2 enters the Dashboard in <1s.
+ * Historical invoices/customers/products/khata are synced in the background.
+ */
+export async function pullCloudWorkspaceBootstrap(
+  userId: string,
+  clientOverride?: SupabaseClient,
+  authUserOverride?: SupabaseAuthUser
+): Promise<PullResult> {
+  const net = await NetInfo.fetch();
+  if (!net.isConnected) {
+    return {
+      pulledBusinesses: 0,
+      pulledRecords: 0,
+      status: 'offline',
+      message: 'Offline mode: cannot reach cloud right now.',
+    };
+  }
+
+  const supabase = clientOverride ?? getSupabaseClient();
+  if (!supabase || !isSupabaseConfigured()) {
+    return {
+      pulledBusinesses: 0,
+      pulledRecords: 0,
+      status: 'local_only',
+      message: OFFLINE_ONLY_SYNC_MESSAGE,
+    };
+  }
+
+  try {
+    let authUser = authUserOverride;
+    if (!authUser) {
+      const { data: authData } = await supabase.auth.getUser();
+      authUser = authData.user ?? undefined;
+    }
+    if (!authUser) {
+      return {
+        pulledBusinesses: 0,
+        pulledRecords: 0,
+        status: 'local_only',
+        message: CLOUD_SESSION_PAUSED_MESSAGE,
+      };
+    }
+    if (authUser.id !== userId) {
+      return {
+        pulledBusinesses: 0,
+        pulledRecords: 0,
+        status: 'error',
+        message: 'Cloud session mismatch. Please sign out and log back in.',
+      };
+    }
+
+    const [userRes, bizRes] = await Promise.all([
+      supabase.from('users').select('*').eq('id', userId).maybeSingle(),
+      supabase
+        .from('businesses')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: true }),
+    ]);
+
+    if (userRes.error || bizRes.error) {
+      return {
+        pulledBusinesses: 0,
+        pulledRecords: 0,
+        status: 'error',
+        message: 'Unable to fetch cloud workspace.',
+      };
+    }
+
+    const cloudUser = userRes.data;
+    const cloudBusinesses = bizRes.data ?? [];
+
+    if (!cloudUser) {
+      await ensureCloudUserProfile(userId, supabase, authUser);
+    }
+
+    if (cloudBusinesses.length === 0) {
+      if (cloudUser) {
+        const db = await getDatabase();
+        await db.runAsync(
+          'UPDATE users SET owner_name = ?, phone = ?, updated_at = ? WHERE id = ?',
+          [
+            cloudUser.owner_name || 'Business Owner',
+            cloudUser.phone || '',
+            cloudUser.updated_at || nowISO(),
+            userId,
+          ]
+        );
+      }
+      return {
+        pulledBusinesses: 0,
+        pulledRecords: 0,
+        status: 'synced',
+        message: 'No cloud businesses found.',
+      };
+    }
+
+    const bizIds = cloudBusinesses.map((b: any) => b.id);
+    const [bizSettingsRes, gstSettingsRes] = await Promise.all([
+      supabase.from('business_settings').select('*').in('business_id', bizIds),
+      supabase.from('gst_settings').select('*').in('business_id', bizIds),
+    ]);
+
+    if (bizSettingsRes.error || gstSettingsRes.error) {
+      return {
+        pulledBusinesses: 0,
+        pulledRecords: 0,
+        status: 'error',
+        message: 'Unable to fetch cloud business settings.',
+      };
+    }
+
+    let pulledRecords = 0;
+    await runInTransaction(async (db) => {
+      pulledRecords = await upsertWorkspaceRowsInTx(
+        db,
+        userId,
+        cloudUser,
+        cloudBusinesses,
+        bizSettingsRes.data ?? [],
+        gstSettingsRes.data ?? []
+      );
+    });
+
+    return {
+      pulledBusinesses: cloudBusinesses.length,
+      pulledRecords,
+      status: 'synced',
+      message: `Loaded ${cloudBusinesses.length} business profile(s) from cloud.`,
+    };
+  } catch {
+    return {
+      pulledBusinesses: 0,
+      pulledRecords: 0,
+      status: 'error',
+      message: 'Cloud workspace download encountered an error.',
+    };
+  }
+}
+
 /**
  * Pulls the authenticated user's profile, businesses, settings, customers,
  * products, invoices, invoice_items, payments, inventory_transactions, and
@@ -639,7 +1133,7 @@ export async function pullCloudDataForUser(userId: string): Promise<PullResult> 
         pulledBusinesses: 0,
         pulledRecords: 0,
         status: 'local_only',
-        message: 'Sign in with a verified cloud account to download data.',
+        message: CLOUD_SESSION_PAUSED_MESSAGE,
       };
     }
     if (authData.user.id !== userId) {
@@ -651,12 +1145,16 @@ export async function pullCloudDataForUser(userId: string): Promise<PullResult> 
       };
     }
 
-    const { data: cloudUser, error: userErr } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', userId)
-      .maybeSingle();
-    if (userErr) {
+    const [userRes, bizRes] = await Promise.all([
+      supabase.from('users').select('*').eq('id', userId).maybeSingle(),
+      supabase
+        .from('businesses')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: true }),
+    ]);
+
+    if (userRes.error) {
       return {
         pulledBusinesses: 0,
         pulledRecords: 0,
@@ -664,18 +1162,7 @@ export async function pullCloudDataForUser(userId: string): Promise<PullResult> 
         message: 'Unable to fetch cloud user profile.',
       };
     }
-
-    if (!cloudUser) {
-      await ensureCloudUserProfile(userId, supabase);
-    }
-
-    const { data: cloudBusinesses, error: bizErr } = await supabase
-      .from('businesses')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: true });
-
-    if (bizErr) {
+    if (bizRes.error) {
       return {
         pulledBusinesses: 0,
         pulledRecords: 0,
@@ -684,11 +1171,18 @@ export async function pullCloudDataForUser(userId: string): Promise<PullResult> 
       };
     }
 
-    if (!cloudBusinesses || cloudBusinesses.length === 0) {
+    const cloudUser = userRes.data;
+    const cloudBusinesses = bizRes.data ?? [];
+
+    if (!cloudUser) {
+      await ensureCloudUserProfile(userId, supabase, authData.user);
+    }
+
+    if (cloudBusinesses.length === 0) {
       if (cloudUser) {
         const db = await getDatabase();
         await db.runAsync(
-          `UPDATE users SET owner_name = ?, phone = ?, updated_at = ? WHERE id = ?`,
+          'UPDATE users SET owner_name = ?, phone = ?, updated_at = ? WHERE id = ?',
           [
             cloudUser.owner_name || 'Business Owner',
             cloudUser.phone || '',
@@ -777,148 +1271,14 @@ export async function pullCloudDataForUser(userId: string): Promise<PullResult> 
     let pulledRecords = 0;
 
     await runInTransaction(async (db) => {
-      if (cloudUser) {
-        const localUser = await db.getFirstAsync<{ updated_at: string; owner_name: string }>(
-          'SELECT updated_at, owner_name FROM users WHERE id = ?',
-          [userId]
-        );
-        if (
-          localUser &&
-          (localUser.owner_name === 'Business Owner' ||
-            (cloudUser.updated_at && cloudUser.updated_at >= localUser.updated_at))
-        ) {
-          await db.runAsync(
-            'UPDATE users SET owner_name = ?, phone = ?, updated_at = ? WHERE id = ?',
-            [
-              cloudUser.owner_name || localUser.owner_name,
-              cloudUser.phone ?? '',
-              cloudUser.updated_at || nowISO(),
-              userId,
-            ]
-          );
-        }
-      }
-
-      for (const b of cloudBusinesses) {
-        const res = await db.runAsync(
-          `INSERT INTO businesses (
-            id, user_id, business_name, owner_name, gstin, address, state, state_code,
-            phone, email, logo_uri, signature_uri, invoice_prefix, next_invoice_number,
-            is_default, sync_id, sync_status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            business_name = excluded.business_name,
-            owner_name = excluded.owner_name,
-            gstin = excluded.gstin,
-            address = excluded.address,
-            state = excluded.state,
-            state_code = excluded.state_code,
-            phone = excluded.phone,
-            email = excluded.email,
-            logo_uri = COALESCE(NULLIF(excluded.logo_uri, ''), businesses.logo_uri),
-            signature_uri = COALESCE(NULLIF(excluded.signature_uri, ''), businesses.signature_uri),
-            invoice_prefix = excluded.invoice_prefix,
-            next_invoice_number = CASE
-              WHEN excluded.next_invoice_number > businesses.next_invoice_number
-              THEN excluded.next_invoice_number
-              ELSE businesses.next_invoice_number
-            END,
-            is_default = excluded.is_default,
-            sync_status = 'synced',
-            updated_at = excluded.updated_at
-          WHERE businesses.sync_status != 'pending' OR excluded.updated_at > businesses.updated_at`,
-          [
-            b.id,
-            b.user_id,
-            b.business_name,
-            b.owner_name,
-            b.gstin ?? '',
-            b.address,
-            b.state,
-            b.state_code,
-            b.phone,
-            b.email ?? '',
-            b.logo_uri ?? null,
-            b.signature_uri ?? null,
-            b.invoice_prefix ?? 'INV',
-            b.next_invoice_number ?? 1,
-            b.is_default ? 1 : 0,
-            b.sync_id,
-            b.created_at,
-            b.updated_at,
-          ]
-        );
-        pulledRecords += res.changes;
-      }
-
-      for (const bs of bizSettingsRes.data ?? []) {
-        const res = await db.runAsync(
-          `INSERT INTO business_settings (
-            id, business_id, invoice_template, bank_name, account_number,
-            ifsc_code, upi_id, default_payment_terms, terms_and_conditions,
-            sync_status, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?)
-          ON CONFLICT(business_id) DO UPDATE SET
-            invoice_template = excluded.invoice_template,
-            bank_name = excluded.bank_name,
-            account_number = excluded.account_number,
-            ifsc_code = excluded.ifsc_code,
-            upi_id = excluded.upi_id,
-            default_payment_terms = excluded.default_payment_terms,
-            terms_and_conditions = excluded.terms_and_conditions,
-            sync_status = 'synced',
-            updated_at = excluded.updated_at
-          WHERE business_settings.sync_status != 'pending' OR excluded.updated_at > business_settings.updated_at`,
-          [
-            bs.id,
-            bs.business_id,
-            bs.invoice_template ?? 'classic',
-            bs.bank_name ?? '',
-            bs.account_number ?? '',
-            bs.ifsc_code ?? '',
-            bs.upi_id ?? '',
-            bs.default_payment_terms ?? 'Due on receipt',
-            bs.terms_and_conditions ??
-              '1. Goods once sold will not be taken back.\n2. Subject to local jurisdiction.',
-            bs.updated_at,
-          ]
-        );
-        pulledRecords += res.changes;
-      }
-
-      for (const gs of gstSettingsRes.data ?? []) {
-        const ratesJson = JSON.stringify(
-          Array.isArray(gs.enabled_rates) && gs.enabled_rates.length > 0
-            ? gs.enabled_rates
-            : [0, 5, 12, 18, 28]
-        );
-        const res = await db.runAsync(
-          `INSERT INTO gst_settings (
-            id, business_id, enabled_rates, allow_custom_rates, max_custom_rate,
-            default_tax_mode, enable_round_off, sync_status, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'synced', ?)
-          ON CONFLICT(business_id) DO UPDATE SET
-            enabled_rates = excluded.enabled_rates,
-            allow_custom_rates = excluded.allow_custom_rates,
-            max_custom_rate = excluded.max_custom_rate,
-            default_tax_mode = excluded.default_tax_mode,
-            enable_round_off = excluded.enable_round_off,
-            sync_status = 'synced',
-            updated_at = excluded.updated_at
-          WHERE gst_settings.sync_status != 'pending' OR excluded.updated_at > gst_settings.updated_at`,
-          [
-            gs.id,
-            gs.business_id,
-            ratesJson,
-            gs.allow_custom_rates === false ? 0 : 1,
-            gs.max_custom_rate ?? 100,
-            gs.default_tax_mode ?? 'exclusive',
-            gs.enable_round_off === false ? 0 : 1,
-            gs.updated_at,
-          ]
-        );
-        pulledRecords += res.changes;
-      }
+      pulledRecords += await upsertWorkspaceRowsInTx(
+        db,
+        userId,
+        cloudUser,
+        cloudBusinesses,
+        bizSettingsRes.data ?? [],
+        gstSettingsRes.data ?? []
+      );
 
       for (const c of customersRes.data ?? []) {
         const res = await db.runAsync(
@@ -1283,3 +1643,122 @@ export async function pullCloudDataForUser(userId: string): Promise<PullResult> 
     isPullRunning = false;
   }
 }
+
+export interface WorkspaceSyncOutcome {
+  result: SyncResult;
+  shouldReloadWorkspace: boolean;
+  cloudSessionMissing: boolean;
+}
+
+/**
+ * Unified bidirectional sync step for foreground resume, reconnect, and manual sync.
+ * Handles both active-business push+pull and 0-business bootstrap pull when
+ * Device 2 signed in before Device 1 finished syncing.
+ */
+export async function syncWorkspaceStep(
+  userId: string,
+  activeBusinessId: string | null
+): Promise<WorkspaceSyncOutcome> {
+  if (!isSupabaseConfigured()) {
+    const pendingCount = activeBusinessId
+      ? await getPendingSyncCount(activeBusinessId)
+      : 0;
+    return {
+      result: {
+        syncedCount: 0,
+        pendingCount,
+        status: 'local_only',
+        message: OFFLINE_ONLY_SYNC_MESSAGE,
+      },
+      shouldReloadWorkspace: false,
+      cloudSessionMissing: false,
+    };
+  }
+
+  const net = await NetInfo.fetch();
+  if (!net.isConnected) {
+    const pendingCount = activeBusinessId
+      ? await getPendingSyncCount(activeBusinessId)
+      : 0;
+    return {
+      result: {
+        syncedCount: 0,
+        pendingCount,
+        status: 'offline',
+        message: 'Offline mode: changes saved safely to local SQLite.',
+      },
+      shouldReloadWorkspace: false,
+      cloudSessionMissing: false,
+    };
+  }
+
+  const hasSession = await checkCloudSessionActive(userId);
+  if (!hasSession) {
+    const pendingCount = activeBusinessId
+      ? await getPendingSyncCount(activeBusinessId)
+      : 0;
+    return {
+      result: {
+        syncedCount: 0,
+        pendingCount,
+        status: 'local_only',
+        message: CLOUD_SESSION_PAUSED_MESSAGE,
+      },
+      shouldReloadWorkspace: false,
+      cloudSessionMissing: true,
+    };
+  }
+
+  if (!activeBusinessId) {
+    const bootstrapRes = await pullCloudWorkspaceBootstrap(userId);
+    let pullRes = bootstrapRes;
+    if (bootstrapRes.status === 'synced' && bootstrapRes.pulledBusinesses > 0) {
+      pullRes = await pullCloudDataForUser(userId);
+    }
+    const pulled = pullRes.pulledBusinesses > 0 || pullRes.pulledRecords > 0;
+    return {
+      result: {
+        syncedCount: 0,
+        pendingCount: 0,
+        status: pullRes.status,
+        message: pullRes.message,
+      },
+      shouldReloadWorkspace: pulled,
+      cloudSessionMissing: false,
+    };
+  }
+
+  const pushRes = await syncPendingData(activeBusinessId, userId);
+  let combinedRes = pushRes;
+  let shouldReloadWorkspace = false;
+
+  if (pushRes.status !== 'offline' && pushRes.status !== 'local_only') {
+    const pullRes = await pullCloudDataForUser(userId);
+    if (pullRes.status === 'synced' && (pullRes.pulledRecords > 0 || pullRes.pulledBusinesses > 0)) {
+      shouldReloadWorkspace = true;
+      combinedRes = {
+        ...pushRes,
+        pendingCount: await getPendingSyncCount(activeBusinessId),
+        message:
+          pushRes.syncedCount > 0
+            ? `${pushRes.message} Pulled ${pullRes.pulledRecords} cloud update(s).`
+            : `Pulled ${pullRes.pulledRecords} cloud update(s).`,
+      };
+    } else if (pullRes.status === 'error' && pushRes.status === 'synced') {
+      combinedRes = {
+        ...pushRes,
+        status: 'error',
+        message: `${pushRes.message} (${pullRes.message})`,
+      };
+    }
+  }
+
+  return {
+    result: combinedRes,
+    shouldReloadWorkspace,
+    cloudSessionMissing:
+      combinedRes.status === 'local_only' &&
+      combinedRes.message === CLOUD_SESSION_PAUSED_MESSAGE,
+  };
+}
+

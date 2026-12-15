@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FlatList,
   StyleSheet,
@@ -75,7 +75,7 @@ export const CustomersScreen: React.FC = () => {
           <TextInput
             value={search}
             onChangeText={setSearch}
-            placeholder="Search by customer name, phone, or GSTIN..."
+            placeholder="Search name, phone, or GSTIN"
             placeholderTextColor={c.textMuted}
             style={[styles.searchInput, { color: c.text }]}
           />
@@ -94,8 +94,8 @@ export const CustomersScreen: React.FC = () => {
         ListEmptyComponent={
           <EmptyState
             icon="people-outline"
-            title="No Customers Found"
-            subtitle="Add your regular buyers and B2B clients to create GST invoices faster."
+            title="No Customers"
+            subtitle="Add customers to start billing"
             actionTitle="Add Customer"
             onAction={() => navigation.navigate('CustomerForm')}
           />

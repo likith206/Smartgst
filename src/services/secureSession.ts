@@ -8,6 +8,7 @@ const RATE_LIMIT_PREFIX = 'smartgst_rl_';
 const CHUNK_SIZE = 1800;
 
 const webMemoryStorage = new Map<string, string>();
+const knownChunkedKeys = new Set<string>();
 
 function sanitizeSecureKey(raw: string): string {
   // SecureStore keys only permit [A-Za-z0-9._-]
@@ -18,6 +19,23 @@ const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
+async function deleteChunkParts(safeKey: string): Promise<void> {
+  const chunkCountStr = await SecureStore.getItemAsync(`${safeKey}__chunks`);
+  if (chunkCountStr) {
+    const count = Number(chunkCountStr);
+    const deletes: Promise<void>[] = [
+      SecureStore.deleteItemAsync(`${safeKey}__chunks`),
+    ];
+    if (Number.isInteger(count) && count > 0 && count <= 64) {
+      for (let idx = 0; idx < count; idx++) {
+        deletes.push(SecureStore.deleteItemAsync(`${safeKey}__c${idx}`));
+      }
+    }
+    await Promise.all(deletes);
+  }
+  knownChunkedKeys.delete(safeKey);
+}
+
 export async function setSecureItem(key: string, value: string): Promise<void> {
   const safeKey = sanitizeSecureKey(key);
   if (Platform.OS === 'web') {
@@ -25,26 +43,34 @@ export async function setSecureItem(key: string, value: string): Promise<void> {
     return;
   }
 
-  await deleteSecureItem(safeKey);
   if (value.length <= CHUNK_SIZE) {
     await SecureStore.setItemAsync(safeKey, value, SECURE_OPTIONS);
+    if (knownChunkedKeys.has(safeKey)) {
+      await deleteChunkParts(safeKey);
+    }
     return;
+  }
+
+  if (knownChunkedKeys.has(safeKey)) {
+    await deleteChunkParts(safeKey);
   }
 
   const chunks: string[] = [];
   for (let i = 0; i < value.length; i += CHUNK_SIZE) {
     chunks.push(value.slice(i, i + CHUNK_SIZE));
   }
-  await SecureStore.setItemAsync(
-    `${safeKey}__chunks`,
-    String(chunks.length),
-    SECURE_OPTIONS
-  );
-  await Promise.all(
-    chunks.map((chunk, idx) =>
+  knownChunkedKeys.add(safeKey);
+  await Promise.all([
+    SecureStore.deleteItemAsync(safeKey),
+    SecureStore.setItemAsync(
+      `${safeKey}__chunks`,
+      String(chunks.length),
+      SECURE_OPTIONS
+    ),
+    ...chunks.map((chunk, idx) =>
       SecureStore.setItemAsync(`${safeKey}__c${idx}`, chunk, SECURE_OPTIONS)
-    )
-  );
+    ),
+  ]);
 }
 
 export async function getSecureItem(key: string): Promise<string | null> {
@@ -53,8 +79,14 @@ export async function getSecureItem(key: string): Promise<string | null> {
     return webMemoryStorage.get(safeKey) ?? null;
   }
 
+  const direct = await SecureStore.getItemAsync(safeKey);
+  if (direct !== null) {
+    return direct;
+  }
+
   const chunkCountStr = await SecureStore.getItemAsync(`${safeKey}__chunks`);
   if (chunkCountStr) {
+    knownChunkedKeys.add(safeKey);
     const count = Number(chunkCountStr);
     if (!Number.isInteger(count) || count <= 0 || count > 64) {
       return null;
@@ -70,7 +102,7 @@ export async function getSecureItem(key: string): Promise<string | null> {
     return parts.join('');
   }
 
-  return SecureStore.getItemAsync(safeKey);
+  return null;
 }
 
 export async function deleteSecureItem(key: string): Promise<void> {
@@ -80,19 +112,10 @@ export async function deleteSecureItem(key: string): Promise<void> {
     return;
   }
 
-  const chunkCountStr = await SecureStore.getItemAsync(`${safeKey}__chunks`);
-  if (chunkCountStr) {
-    const count = Number(chunkCountStr);
-    if (Number.isInteger(count) && count > 0 && count <= 64) {
-      await Promise.all(
-        Array.from({ length: count }, (_, idx) =>
-          SecureStore.deleteItemAsync(`${safeKey}__c${idx}`)
-        )
-      );
-    }
-    await SecureStore.deleteItemAsync(`${safeKey}__chunks`);
-  }
-  await SecureStore.deleteItemAsync(safeKey);
+  await Promise.all([
+    SecureStore.deleteItemAsync(safeKey),
+    deleteChunkParts(safeKey),
+  ]);
 }
 
 /**

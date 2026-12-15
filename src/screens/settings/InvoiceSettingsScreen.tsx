@@ -105,7 +105,7 @@ export const InvoiceSettingsScreen: React.FC<Props> = ({ navigation }) => {
     });
 
     await refreshBusinessData();
-    Alert.alert('Saved', 'Invoice & bank settings updated.');
+    Alert.alert('Saved', 'Settings saved.');
     navigation.goBack();
   };
 
@@ -116,7 +116,7 @@ export const InvoiceSettingsScreen: React.FC<Props> = ({ navigation }) => {
     >
       <AppCard>
         <Text style={[styles.secTitle, { color: c.primary }]}>
-          Invoice Numbering & Template
+          Numbering &amp; Template
         </Text>
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <AppInput
@@ -169,7 +169,7 @@ export const InvoiceSettingsScreen: React.FC<Props> = ({ navigation }) => {
 
       <AppCard>
         <Text style={[styles.secTitle, { color: c.primary }]}>
-          Bank & UPI Details (Optional on PDF)
+          Bank &amp; UPI (Optional)
         </Text>
         <AppInput
           label="Bank Name"
@@ -200,7 +200,7 @@ export const InvoiceSettingsScreen: React.FC<Props> = ({ navigation }) => {
 
       <AppCard>
         <Text style={[styles.secTitle, { color: c.primary }]}>
-          Authorized Signature & Terms
+          Signature &amp; Terms
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
           {signatureUri ? (
