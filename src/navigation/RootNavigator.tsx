@@ -443,13 +443,14 @@ export const RootNavigator: React.FC = () => {
           </View>
         ) : null}
 
-        <View
-          style={[
-            styles.mainViewport,
-            !user && isDesktop ? styles.authDesktopWrap : null,
-            user && activeBusiness && isDesktop ? styles.appDesktopWrap : null,
-          ]}
-        >
+        <View style={styles.mainViewport}>
+          <View
+            style={[
+              styles.contentFrame,
+              !user && isDesktop ? styles.authDesktopWrap : null,
+              user && activeBusiness && isDesktop ? styles.appDesktopWrap : null,
+            ]}
+          >
           {!user ? (
             <AuthStack.Navigator screenOptions={{ headerShown: false }}>
               <AuthStack.Screen
@@ -609,8 +610,9 @@ export const RootNavigator: React.FC = () => {
                 component={InvoiceSettingsScreen}
                 options={{ title: 'Invoice & Bank Settings' }}
               />
-            </MainStack.Navigator>
-          )}
+              </MainStack.Navigator>
+            )}
+          </View>
         </View>
       </View>
     </NavigationContainer>
@@ -621,6 +623,8 @@ const styles = StyleSheet.create({
   rootRow: {
     flex: 1,
     flexDirection: 'row',
+    width: '100%',
+    height: '100%',
   },
   sidebar: {
     width: 244,
@@ -699,15 +703,18 @@ const styles = StyleSheet.create({
   mainViewport: {
     flex: 1,
     minWidth: 0,
+    height: '100%',
+    alignItems: 'center',
+  },
+  contentFrame: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
   },
   authDesktopWrap: {
-    maxWidth: 560,
-    width: '100%',
-    alignSelf: 'center',
+    maxWidth: 540,
   },
   appDesktopWrap: {
     maxWidth: 1200,
-    width: '100%',
-    alignSelf: 'center',
   },
 });

@@ -17,9 +17,14 @@ const AppShell: React.FC = () => {
   );
 };
 
+const WEB_INITIAL_METRICS = {
+  frame: { x: 0, y: 0, width: 1280, height: 800 },
+  insets: { top: 0, left: 0, right: 0, bottom: 0 },
+};
+
 export default function App() {
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={WEB_INITIAL_METRICS} style={{ flex: 1 }}>
       <ThemeProvider>
         <AppAlertProvider>
           <AppProvider>
