@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -9,12 +9,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import WebView from 'react-native-webview';
-import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { AppButton } from './CommonUI';
 import { findStateByName, IndianState } from '../constants/indianStates';
+import { tryGetBrowserCoords } from '../utils/webLocation';
 
 interface MapPickerModalProps {
   visible: boolean;
@@ -39,7 +38,6 @@ interface SearchResultItem {
 
 const DEFAULT_INDIA_COORDS = { latitude: 12.9716, longitude: 77.5946 };
 const TOMTOM_API_KEY = (process.env.EXPO_PUBLIC_TOMTOM_API_KEY || '').trim();
-const MapWebView = WebView as unknown as React.ComponentType<any>;
 
 function safeCoord(val: number, fallback: number): number {
   return Number.isFinite(val) ? val : fallback;
@@ -53,9 +51,7 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
 }) => {
   const { theme } = useTheme();
   const c = theme.colors;
-  const webRef = useRef<{ injectJavaScript: (script: string) => void } | null>(
-    null
-  );
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const [coords, setCoords] = useState(initialCoords || DEFAULT_INDIA_COORDS);
   const [resolvedAddress, setResolvedAddress] = useState('');
@@ -65,7 +61,14 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const reverseGeocode = async (lat: number, lng: number) => {
+  const moveIframePin = useCallback((lat: number, lng: number, zoom = 16) => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'smartgst_move_pin', lat, lng, zoom },
+      '*'
+    );
+  }, []);
+
+  const reverseGeocode = useCallback(async (lat: number, lng: number) => {
     setResolving(true);
     try {
       // 1. TomTom Reverse Geocode API (if configured)
@@ -92,7 +95,6 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
       const res = await fetch(nomUrl, {
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'SmartGST-MobileApp/1.0',
         },
       });
       if (res.ok) {
@@ -106,51 +108,21 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
         }
       }
 
-      // 3. Native geocoder fallback
-      const nativeRes = await Location.reverseGeocodeAsync({
-        latitude: lat,
-        longitude: lng,
-      });
-      if (nativeRes[0]) {
-        const g = nativeRes[0];
-        const parts = [
-          g.name,
-          g.street,
-          g.district,
-          g.city,
-          g.region,
-          g.postalCode,
-        ].filter(Boolean);
-        setResolvedAddress(parts.join(', '));
-        setResolvedState(g.region ? findStateByName(g.region) : undefined);
-      }
+      setResolvedAddress(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
     } catch {
       setResolvedAddress(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
     } finally {
       setResolving(false);
     }
-  };
+  }, []);
 
-  const centerOnCurrentLocation = async () => {
-    try {
-      const perm = await Location.requestForegroundPermissionsAsync();
-      if (!perm.granted) return;
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      const next = {
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-      };
-      setCoords(next);
-      webRef.current?.injectJavaScript(
-        `if(window.movePin){window.movePin(${next.latitude}, ${next.longitude}, 16);} true;`
-      );
-      reverseGeocode(next.latitude, next.longitude);
-    } catch {
-      // Keep current coordinates
-    }
-  };
+  const centerOnCurrentLocation = useCallback(async () => {
+    const pos = await tryGetBrowserCoords();
+    if (!pos) return;
+    setCoords(pos);
+    moveIframePin(pos.latitude, pos.longitude, 16);
+    reverseGeocode(pos.latitude, pos.longitude);
+  }, [moveIframePin, reverseGeocode]);
 
   useEffect(() => {
     if (!visible) return;
@@ -160,6 +132,7 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
       setSearchResults([]);
       if (initialCoords) {
         setCoords(initialCoords);
+        moveIframePin(initialCoords.latitude, initialCoords.longitude, 16);
         reverseGeocode(initialCoords.latitude, initialCoords.longitude);
       } else {
         centerOnCurrentLocation();
@@ -169,7 +142,35 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
       active = false;
       clearTimeout(t);
     };
-  }, [visible, initialCoords]);
+  }, [visible, initialCoords, centerOnCurrentLocation, moveIframePin, reverseGeocode]);
+
+  useEffect(() => {
+    if (!visible || typeof window === 'undefined') return undefined;
+    const handleMsg = (event: MessageEvent) => {
+      if (
+        iframeRef.current?.contentWindow &&
+        event.source !== iframeRef.current.contentWindow
+      ) {
+        return;
+      }
+      try {
+        const payload =
+          typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        if (
+          payload?.type === 'smartgst_map_pin' &&
+          typeof payload.lat === 'number' &&
+          typeof payload.lng === 'number'
+        ) {
+          setCoords({ latitude: payload.lat, longitude: payload.lng });
+          reverseGeocode(payload.lat, payload.lng);
+        }
+      } catch {
+        // ignore malformed message
+      }
+    };
+    window.addEventListener('message', handleMsg);
+    return () => window.removeEventListener('message', handleMsg);
+  }, [visible, reverseGeocode]);
 
   useEffect(() => {
     const q = searchText.trim();
@@ -276,26 +277,24 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
       }
     }
     setResolvedState(matched);
-    webRef.current?.injectJavaScript(
-      `if(window.movePin){window.movePin(${lat}, ${lon}, 17);} true;`
-    );
+    moveIframePin(lat, lon, 17);
   };
 
-  const safeStartLat = safeCoord(coords.latitude, DEFAULT_INDIA_COORDS.latitude);
-  const safeStartLng = safeCoord(coords.longitude, DEFAULT_INDIA_COORDS.longitude);
-  const tileLayerUrl = TOMTOM_API_KEY
-    ? `https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png?tileSize=512&view=IN&key=${encodeURIComponent(TOMTOM_API_KEY)}`
-    : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  const tileLayerOptions = TOMTOM_API_KEY
-    ? `{ maxZoom: 22, tileSize: 512, zoomOffset: -1, attribution: '&copy; TomTom' }`
-    : `{ maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }`;
+  const mapHtml = useMemo(() => {
+    const safeStartLat = DEFAULT_INDIA_COORDS.latitude;
+    const safeStartLng = DEFAULT_INDIA_COORDS.longitude;
+    const tileLayerUrl = TOMTOM_API_KEY
+      ? `https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png?tileSize=512&view=IN&key=${encodeURIComponent(TOMTOM_API_KEY)}`
+      : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const tileLayerOptions = TOMTOM_API_KEY
+      ? `{ maxZoom: 22, tileSize: 512, zoomOffset: -1, attribution: '&copy; TomTom' }`
+      : `{ maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }`;
 
-  const mapHtml = `<!DOCTYPE html>
+    return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://smartgst.app; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src data: https://*.tomtom.com https://tile.openstreetmap.org https://unpkg.com;" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
   <style>
@@ -314,7 +313,7 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
     var marker = L.marker([startLat, startLng], { draggable: true }).addTo(map);
 
     function notify(lat, lng) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ lat: lat, lng: lng }));
+      window.parent.postMessage(JSON.stringify({ type: 'smartgst_map_pin', lat: lat, lng: lng }), '*');
     }
 
     map.on('click', function(e) {
@@ -331,9 +330,17 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
       marker.setLatLng([lat, lng]);
       map.setView([lat, lng], zoom || 16);
     };
+
+    window.addEventListener('message', function(ev) {
+      var d = ev.data;
+      if (d && d.type === 'smartgst_move_pin' && typeof d.lat === 'number' && typeof d.lng === 'number') {
+        window.movePin(d.lat, d.lng, d.zoom);
+      }
+    });
   </script>
 </body>
 </html>`;
+  }, []);
 
   return (
     <Modal visible={visible} animationType="slide">
@@ -426,29 +433,12 @@ export const MapPickerModal: React.FC<MapPickerModalProps> = ({
 
         {/* TomTom Map */}
         <View style={{ flex: 1, position: 'relative' }}>
-          <MapWebView
-            ref={webRef}
-            source={{
-              html: mapHtml,
-              baseUrl: 'https://smartgst.app',
-            }}
-            originWhitelist={['about:blank', 'https://smartgst.app']}
-            javaScriptEnabled
-            domStorageEnabled={false}
-            onMessage={(event: { nativeEvent: { data: string } }) => {
-              try {
-                const payload = JSON.parse(event.nativeEvent.data);
-                if (
-                  typeof payload.lat === 'number' &&
-                  typeof payload.lng === 'number'
-                ) {
-                  setCoords({ latitude: payload.lat, longitude: payload.lng });
-                  reverseGeocode(payload.lat, payload.lng);
-                }
-              } catch {
-                // ignore malformed message
-              }
-            }}
+          <iframe
+            ref={iframeRef}
+            title="Pick Location Map"
+            srcDoc={mapHtml}
+            sandbox="allow-scripts"
+            style={{ border: 0, width: '100%', height: '100%' }}
           />
 
           <TouchableOpacity

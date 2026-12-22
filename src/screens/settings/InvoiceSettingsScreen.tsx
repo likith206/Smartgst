@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -8,7 +7,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
+import { WebAlert as Alert } from '../../utils/webAlert';
+import { pickImageAsDataUri } from '../../utils/webFiles';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
 import { useApp } from '../../context/AppContext';
@@ -51,18 +51,17 @@ export const InvoiceSettingsScreen: React.FC<Props> = ({ navigation }) => {
   );
 
   const pickSignature = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Permission Required', 'Allow photo access to upload signature.');
-      return;
-    }
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      quality: 0.7,
-    });
-    if (!res.canceled && res.assets[0]?.uri) {
-      setSignatureUri(res.assets[0].uri);
+    try {
+      const dataUri = await pickImageAsDataUri({
+        maxDimension: 600,
+        quality: 0.85,
+        preserveTransparency: true,
+      });
+      if (dataUri) {
+        setSignatureUri(dataUri);
+      }
+    } catch {
+      Alert.alert('Error', 'Could not load signature image.');
     }
   };
 

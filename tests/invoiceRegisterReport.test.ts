@@ -19,29 +19,21 @@ vi.mock('../src/db/database', () => ({
 }));
 
 const capturedPdfHtml: string[] = [];
-const capturedPdfOpts: Array<{ width?: number; height?: number }> = [];
-const writtenFiles: Record<string, string> = {};
+const downloadedFiles: Record<string, Uint8Array | string> = {};
 
-vi.mock('expo-print', () => ({
-  printToFileAsync: vi.fn(async (opts: { html: string; width?: number; height?: number }) => {
-    capturedPdfHtml.push(opts.html);
-    capturedPdfOpts.push({ width: opts.width, height: opts.height });
-    return { uri: 'file:///tmp/mock-report.pdf' };
+vi.mock('../src/utils/webFiles', () => ({
+  base64ToUint8Array: (b64: string) => {
+    const raw = atob(b64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+  },
+  downloadBlobFile: vi.fn((filename: string, content: Uint8Array | string) => {
+    downloadedFiles[filename] = content;
   }),
-}));
-
-vi.mock('expo-file-system/legacy', () => ({
-  documentDirectory: 'file:///docs/',
-  EncodingType: { Base64: 'base64' },
-  copyAsync: vi.fn(async () => {}),
-  writeAsStringAsync: vi.fn(async (uri: string, content: string) => {
-    writtenFiles[uri] = content;
+  printHtmlDocument: vi.fn(async (html: string) => {
+    capturedPdfHtml.push(html);
   }),
-}));
-
-vi.mock('expo-sharing', () => ({
-  isAvailableAsync: vi.fn(async () => false),
-  shareAsync: vi.fn(async () => {}),
 }));
 
 const sampleBusiness: Business = {
@@ -70,8 +62,7 @@ describe('Invoice Register Formatting & Queries', () => {
   beforeEach(() => {
     mockGetAllAsync.mockReset();
     capturedPdfHtml.length = 0;
-    capturedPdfOpts.length = 0;
-    for (const k of Object.keys(writtenFiles)) delete writtenFiles[k];
+    for (const k of Object.keys(downloadedFiles)) delete downloadedFiles[k];
   });
 
   it('formats dates as DD-MMM-YYYY and amounts with Indian commas and 2 decimals', () => {
@@ -167,8 +158,7 @@ describe('Invoice Register Formatting & Queries', () => {
 describe('Report PDF & Excel Exports', () => {
   beforeEach(() => {
     capturedPdfHtml.length = 0;
-    capturedPdfOpts.length = 0;
-    for (const k of Object.keys(writtenFiles)) delete writtenFiles[k];
+    for (const k of Object.keys(downloadedFiles)) delete downloadedFiles[k];
   });
 
   it('exports landscape A4 PDF with Invoice Register first, teal header, escaping, and dynamic IGST', async () => {
@@ -217,7 +207,6 @@ describe('Report PDF & Excel Exports', () => {
       registerRows,
     });
 
-    expect(capturedPdfOpts[0]).toEqual({ width: 842, height: 595 });
     const html = capturedPdfHtml[0];
     expect(html).toContain('@page { size: A4 landscape; margin: 10mm; }');
     expect(html).toContain('background: #0F766E');
@@ -304,12 +293,9 @@ describe('Report PDF & Excel Exports', () => {
       ],
     });
 
-    const b64 = writtenFiles[dest];
-    expect(b64).toBeDefined();
-    const raw = atob(b64);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const files = unzipSync(bytes);
+    const bytes = downloadedFiles[dest];
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    const files = unzipSync(bytes as Uint8Array);
 
     const workbookXml = strFromU8(files['xl/workbook.xml']);
     expect(workbookXml).toContain('name="Invoice Register" sheetId="1"');

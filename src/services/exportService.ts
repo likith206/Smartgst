@@ -1,6 +1,3 @@
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system/legacy';
 import { z } from 'zod';
 import { Business, Invoice } from '../types/models';
 import {
@@ -17,6 +14,11 @@ import { formatDisplayDate } from '../utils/dateUtils';
 import { round2 } from '../utils/gstCalculator';
 import { buildXlsxBase64 } from '../utils/xlsxBuilder';
 import { getDatabase } from '../db/database';
+import {
+  base64ToUint8Array,
+  downloadBlobFile,
+  printHtmlDocument,
+} from '../utils/webFiles';
 
 const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
@@ -209,24 +211,10 @@ export async function exportReportPdf(params: {
 </body>
 </html>`;
 
-  const { uri } = await Print.printToFileAsync({
-    html,
-    width: 842,
-    height: 595,
-  });
+  await printHtmlDocument(html);
   const safeStart = startDate.replace(/[^0-9-]/g, '');
   const safeEnd = endDate.replace(/[^0-9-]/g, '');
-  const dest = `${FileSystem.documentDirectory}SmartGST_Report_${safeStart}_${safeEnd}.pdf`;
-  await FileSystem.copyAsync({ from: uri, to: dest });
-
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(dest, {
-      mimeType: 'application/pdf',
-      dialogTitle: 'Export Sales & GST Report (PDF)',
-      UTI: 'com.adobe.pdf',
-    });
-  }
-  return dest;
+  return `SmartGST_Report_${safeStart}_${safeEnd}.pdf`;
 }
 
 export async function exportReportExcel(params: {
@@ -424,19 +412,13 @@ export async function exportReportExcel(params: {
 
   const safeStart = startDate.replace(/[^0-9-]/g, '');
   const safeEnd = endDate.replace(/[^0-9-]/g, '');
-  const fileUri = `${FileSystem.documentDirectory}SmartGST_Report_${safeStart}_${safeEnd}.xlsx`;
-  await FileSystem.writeAsStringAsync(fileUri, base64, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(fileUri, {
-      mimeType:
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      dialogTitle: 'Export Sales & GST Report (Excel)',
-    });
-  }
-  return fileUri;
+  const fileName = `SmartGST_Report_${safeStart}_${safeEnd}.xlsx`;
+  downloadBlobFile(
+    fileName,
+    base64ToUint8Array(base64),
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+  return fileName;
 }
 
 export async function exportFullBackupJson(businessId: string): Promise<string> {
@@ -471,16 +453,13 @@ export async function exportFullBackupJson(businessId: string): Promise<string> 
   };
 
   const safePrefix = String(business?.invoice_prefix || 'BIZ').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const fileUri = `${FileSystem.documentDirectory}SmartGST_Backup_${safePrefix}.json`;
-  await FileSystem.writeAsStringAsync(fileUri, JSON.stringify(payload, null, 2));
-
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(fileUri, {
-      mimeType: 'application/json',
-      dialogTitle: 'Export SmartGST Backup',
-    });
-  }
-  return fileUri;
+  const fileName = `SmartGST_Backup_${safePrefix}.json`;
+  downloadBlobFile(
+    fileName,
+    JSON.stringify(payload, null, 2),
+    'application/json;charset=utf-8'
+  );
+  return fileName;
 }
 
 const idSchema = z.string().min(1).max(128);

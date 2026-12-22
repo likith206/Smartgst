@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Modal,
   ScrollView,
   StyleSheet,
@@ -8,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { WebAlert as Alert } from '../../utils/webAlert';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
@@ -88,7 +88,7 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     if (!invoice || !activeBusiness || !businessSettings) return;
     setBusy(true);
     try {
-      if (action === 'print') {
+      if (action === 'print' || action === 'download') {
         await printInvoicePdf(invoice, activeBusiness, businessSettings);
         return;
       }
@@ -97,19 +97,7 @@ export const InvoiceDetailScreen: React.FC<Props> = ({ navigation, route }) => {
         activeBusiness,
         businessSettings
       );
-      if (action === 'download') {
-        Alert.alert(
-          'Invoice PDF Generated',
-          `Saved ${invoice.invoiceNumber}.pdf`,
-          [
-            {
-              text: 'Share / Save Copy',
-              onPress: () => shareInvoicePdf(pdfUri, invoice.invoiceNumber),
-            },
-            { text: 'OK' },
-          ]
-        );
-      } else if (action === 'whatsapp') {
+      if (action === 'whatsapp') {
         await shareInvoiceViaWhatsApp(invoice, activeBusiness, pdfUri);
       } else if (action === 'email') {
         await shareInvoiceViaEmail(invoice, activeBusiness, pdfUri);

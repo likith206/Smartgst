@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -8,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { WebAlert as Alert } from '../../utils/webAlert';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
 import { useApp } from '../../context/AppContext';
@@ -17,7 +17,6 @@ import { updateBusinessSettings } from '../../db/repositories/businessRepository
 import {
   generateInvoicePdfFile,
   printInvoicePdf,
-  shareInvoicePdf,
   shareInvoiceViaWhatsApp,
 } from '../../services/pdfService';
 import { InvoiceTemplateType, InvoiceWithItems } from '../../types/models';
@@ -70,7 +69,7 @@ export const InvoicePreviewScreen: React.FC<Props> = ({ route }) => {
     if (!invoice || !activeBusiness || !businessSettings) return;
     setBusy(true);
     try {
-      if (type === 'print') {
+      if (type === 'print' || type === 'download') {
         await printInvoicePdf(invoice, activeBusiness, businessSettings, template);
         return;
       }
@@ -80,17 +79,7 @@ export const InvoicePreviewScreen: React.FC<Props> = ({ route }) => {
         businessSettings,
         template
       );
-      if (type === 'download') {
-        Alert.alert('PDF Saved', `${invoice.invoiceNumber}.pdf is ready.`, [
-          {
-            text: 'Share / Open',
-            onPress: () => shareInvoicePdf(uri, invoice.invoiceNumber),
-          },
-          { text: 'Done' },
-        ]);
-      } else {
-        await shareInvoiceViaWhatsApp(invoice, activeBusiness, uri);
-      }
+      await shareInvoiceViaWhatsApp(invoice, activeBusiness, uri);
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'PDF generation failed.');
     } finally {

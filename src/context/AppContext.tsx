@@ -8,7 +8,6 @@ import React, {
 } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import NetInfo from '@react-native-community/netinfo';
 import {
   Business,
   BusinessSettings,
@@ -95,13 +94,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [businessSettings, setBusinessSettings] =
     useState<BusinessSettings | null>(null);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
-  const [isOnline, setIsOnline] = useState(true);
+  const initialOnline =
+    typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+      ? navigator.onLine
+      : true;
+  const [isOnline, setIsOnline] = useState(initialOnline);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [lastSyncResult, setLastSyncResult] = useState<SyncResult | null>(null);
   const [cloudSessionMissing, setCloudSessionMissing] = useState(false);
   const [dataRevision, setDataRevision] = useState(0);
 
-  const wasOfflineRef = useRef(false);
+  const wasOfflineRef = useRef(!initialOnline);
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastForegroundSyncAtRef = useRef<number>(0);
 
@@ -189,15 +192,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const storedUserId = await loadSessionUserId();
         if (storedUserId && mounted) {
           const selectedBiz = await loadUserWorkspace(storedUserId);
-          if (isSupabaseConfigured()) {
-            NetInfo.fetch()
-              .then(async (net) => {
-                if (net.isConnected && mounted) {
-                  lastForegroundSyncAtRef.current = Date.now();
-                  await runBidirectionalSync(storedUserId, selectedBiz?.id ?? null);
-                }
-              })
-              .catch(() => {});
+          const browserOnline =
+            typeof navigator === 'undefined' || navigator.onLine !== false;
+          if (isSupabaseConfigured() && browserOnline) {
+            lastForegroundSyncAtRef.current = Date.now();
+            runBidirectionalSync(storedUserId, selectedBiz?.id ?? null).catch(
+              () => {}
+            );
           }
         }
       } finally {
@@ -219,23 +220,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [activeBusiness, user, runBidirectionalSync]);
 
   useEffect(() => {
-    const unsubscribe = NetInfo.addEventListener((state) => {
-      const connected = Boolean(state.isConnected);
+    const updateOnline = (connected: boolean) => {
       setIsOnline(connected);
       if (connected && wasOfflineRef.current && user) {
         lastForegroundSyncAtRef.current = Date.now();
         runBidirectionalSync(user.id, activeBusiness?.id ?? null).catch(() => {});
       }
       wasOfflineRef.current = !connected;
-    });
-    return () => unsubscribe();
+    };
+
+    if (typeof window === 'undefined') return undefined;
+    const onOnline = () => updateOnline(true);
+    const onOffline = () => updateOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [activeBusiness, user, runBidirectionalSync]);
 
   useEffect(() => {
-    const handleAppStateChange = (nextState: AppStateStatus) => {
-      if (nextState !== 'active' || !user || !isSupabaseConfigured()) {
-        return;
-      }
+    const maybeForegroundSync = () => {
+      if (!user || !isSupabaseConfigured()) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
       if (now - lastForegroundSyncAtRef.current < FOREGROUND_SYNC_THROTTLE_MS) {
         return;
@@ -244,8 +252,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       runBidirectionalSync(user.id, activeBusiness?.id ?? null).catch(() => {});
     };
 
+    const handleAppStateChange = (nextState: AppStateStatus) => {
+      if (nextState === 'active') maybeForegroundSync();
+    };
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        maybeForegroundSync();
+      }
+    };
+
     const subscription = AppState.addEventListener('change', handleAppStateChange);
-    return () => subscription.remove();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', maybeForegroundSync);
+    }
+    return () => {
+      subscription.remove();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', maybeForegroundSync);
+      }
+    };
   }, [activeBusiness, user, runBidirectionalSync]);
 
   const notifyDataChanged = useCallback(() => {
@@ -282,28 +313,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       setDataRevision((v) => v + 1);
 
       // Non-blocking background sync of historical customers/products/invoices/khata
-      if (isSupabaseConfigured()) {
-        NetInfo.fetch()
-          .then(async (net) => {
-            if (!net.isConnected) return;
-            const hasSession = await checkCloudSessionActive(profile.id);
-            setCloudSessionMissing(!hasSession);
-            if (!hasSession) return;
+      const browserOnline =
+        typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (isSupabaseConfigured() && browserOnline) {
+        (async () => {
+          const hasSession = await checkCloudSessionActive(profile.id);
+          setCloudSessionMissing(!hasSession);
+          if (!hasSession) return;
 
-            lastForegroundSyncAtRef.current = Date.now();
-            const pullRes = await pullCloudDataForUser(profile.id);
-            if (
-              pullRes.status === 'synced' &&
-              (pullRes.pulledRecords > 0 || pullRes.pulledBusinesses > 0)
-            ) {
-              await loadUserWorkspace(
-                profile.id,
-                selected?.id ?? preferredBusinessId
-              );
-              setDataRevision((v) => v + 1);
-            }
-          })
-          .catch(() => {});
+          lastForegroundSyncAtRef.current = Date.now();
+          const pullRes = await pullCloudDataForUser(profile.id);
+          if (
+            pullRes.status === 'synced' &&
+            (pullRes.pulledRecords > 0 || pullRes.pulledBusinesses > 0)
+          ) {
+            await loadUserWorkspace(
+              profile.id,
+              selected?.id ?? preferredBusinessId
+            );
+            setDataRevision((v) => v + 1);
+          }
+        })().catch(() => {});
       }
     },
     [loadUserWorkspace]

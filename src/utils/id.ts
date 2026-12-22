@@ -1,4 +1,3 @@
-import * as Crypto from 'expo-crypto';
 import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
@@ -8,8 +7,24 @@ const PBKDF2_ITERATIONS = 4_000;
 const SALT_BYTES = 16;
 const KEY_LEN = 32;
 
+function getWebCrypto(): Crypto {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto) {
+    return globalThis.crypto;
+  }
+  throw new Error('Web Crypto API is not available in this environment.');
+}
+
 export function generateId(): string {
-  return Crypto.randomUUID();
+  const webCrypto = getWebCrypto();
+  if (typeof webCrypto.randomUUID === 'function') {
+    return webCrypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  webCrypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytesToHex(bytes);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export function constantTimeEqual(a: string, b: string): boolean {
@@ -24,7 +39,8 @@ export function constantTimeEqual(a: string, b: string): boolean {
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  const salt = await Crypto.getRandomBytesAsync(SALT_BYTES);
+  const salt = new Uint8Array(SALT_BYTES);
+  getWebCrypto().getRandomValues(salt);
   const derived = await pbkdf2Async(sha256, password, salt, {
     c: PBKDF2_ITERATIONS,
     dkLen: KEY_LEN,
@@ -68,10 +84,9 @@ export async function verifyPassword(
     }
   }
 
-  // Graceful migration path for legacy local accounts created before PBKDF2 upgrade
-  const legacyDigest = await Crypto.digestStringAsync(
-    Crypto.CryptoDigestAlgorithm.SHA256,
-    `smartgst_salt_v1:${password}`
+  // Legacy local SHA-256 hash migration path
+  const legacyDigest = bytesToHex(
+    sha256(new TextEncoder().encode(`smartgst_salt_v1:${password}`))
   );
   const valid = constantTimeEqual(legacyDigest, storedHash);
   return { valid, needsRehash: valid };

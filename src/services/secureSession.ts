@@ -1,127 +1,64 @@
-import { Platform } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
 const SESSION_USER_KEY = 'smartgst_session_user_id';
 const RECOVERY_HASH_PREFIX = 'smartgst_recovery_';
 const RATE_LIMIT_PREFIX = 'smartgst_rl_';
-const CHUNK_SIZE = 1800;
 
-const webMemoryStorage = new Map<string, string>();
-const knownChunkedKeys = new Set<string>();
+const memoryStorage = new Map<string, string>();
 
-function sanitizeSecureKey(raw: string): string {
-  // SecureStore keys only permit [A-Za-z0-9._-]
+function sanitizeKey(raw: string): string {
   return raw.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
 }
 
-const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-};
-
-async function deleteChunkParts(safeKey: string): Promise<void> {
-  const chunkCountStr = await SecureStore.getItemAsync(`${safeKey}__chunks`);
-  if (chunkCountStr) {
-    const count = Number(chunkCountStr);
-    const deletes: Promise<void>[] = [
-      SecureStore.deleteItemAsync(`${safeKey}__chunks`),
-    ];
-    if (Number.isInteger(count) && count > 0 && count <= 64) {
-      for (let idx = 0; idx < count; idx++) {
-        deletes.push(SecureStore.deleteItemAsync(`${safeKey}__c${idx}`));
-      }
+function getBrowserStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
     }
-    await Promise.all(deletes);
+  } catch {
+    // Private browsing or blocked storage fallback
   }
-  knownChunkedKeys.delete(safeKey);
-}
-
-export async function setSecureItem(key: string, value: string): Promise<void> {
-  const safeKey = sanitizeSecureKey(key);
-  if (Platform.OS === 'web') {
-    webMemoryStorage.set(safeKey, value);
-    return;
-  }
-
-  if (value.length <= CHUNK_SIZE) {
-    await SecureStore.setItemAsync(safeKey, value, SECURE_OPTIONS);
-    if (knownChunkedKeys.has(safeKey)) {
-      await deleteChunkParts(safeKey);
-    }
-    return;
-  }
-
-  if (knownChunkedKeys.has(safeKey)) {
-    await deleteChunkParts(safeKey);
-  }
-
-  const chunks: string[] = [];
-  for (let i = 0; i < value.length; i += CHUNK_SIZE) {
-    chunks.push(value.slice(i, i + CHUNK_SIZE));
-  }
-  knownChunkedKeys.add(safeKey);
-  await Promise.all([
-    SecureStore.deleteItemAsync(safeKey),
-    SecureStore.setItemAsync(
-      `${safeKey}__chunks`,
-      String(chunks.length),
-      SECURE_OPTIONS
-    ),
-    ...chunks.map((chunk, idx) =>
-      SecureStore.setItemAsync(`${safeKey}__c${idx}`, chunk, SECURE_OPTIONS)
-    ),
-  ]);
-}
-
-export async function getSecureItem(key: string): Promise<string | null> {
-  const safeKey = sanitizeSecureKey(key);
-  if (Platform.OS === 'web') {
-    return webMemoryStorage.get(safeKey) ?? null;
-  }
-
-  const direct = await SecureStore.getItemAsync(safeKey);
-  if (direct !== null) {
-    return direct;
-  }
-
-  const chunkCountStr = await SecureStore.getItemAsync(`${safeKey}__chunks`);
-  if (chunkCountStr) {
-    knownChunkedKeys.add(safeKey);
-    const count = Number(chunkCountStr);
-    if (!Number.isInteger(count) || count <= 0 || count > 64) {
-      return null;
-    }
-    const parts = await Promise.all(
-      Array.from({ length: count }, (_, idx) =>
-        SecureStore.getItemAsync(`${safeKey}__c${idx}`)
-      )
-    );
-    if (parts.some((p) => p === null)) {
-      return null;
-    }
-    return parts.join('');
-  }
-
   return null;
 }
 
-export async function deleteSecureItem(key: string): Promise<void> {
-  const safeKey = sanitizeSecureKey(key);
-  if (Platform.OS === 'web') {
-    webMemoryStorage.delete(safeKey);
-    return;
+export async function setSecureItem(key: string, value: string): Promise<void> {
+  const safeKey = sanitizeKey(key);
+  const storage = getBrowserStorage();
+  if (storage) {
+    try {
+      storage.setItem(safeKey, value);
+      return;
+    } catch {
+      // Fallback to in-memory map if quota exceeded
+    }
   }
-
-  await Promise.all([
-    SecureStore.deleteItemAsync(safeKey),
-    deleteChunkParts(safeKey),
-  ]);
+  memoryStorage.set(safeKey, value);
 }
 
-/**
- * Storage adapter for Supabase Auth so JWTs and refresh tokens are persisted in
- * encrypted SecureStore instead of plaintext AsyncStorage / localStorage.
- */
+export async function getSecureItem(key: string): Promise<string | null> {
+  const safeKey = sanitizeKey(key);
+  const storage = getBrowserStorage();
+  if (storage) {
+    try {
+      return storage.getItem(safeKey);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return memoryStorage.get(safeKey) ?? null;
+}
+
+export async function deleteSecureItem(key: string): Promise<void> {
+  const safeKey = sanitizeKey(key);
+  const storage = getBrowserStorage();
+  if (storage) {
+    try {
+      storage.removeItem(safeKey);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  memoryStorage.delete(safeKey);
+}
+
 export const SecureSupabaseStorageAdapter = {
   getItem: (key: string) => getSecureItem(key),
   setItem: (key: string, value: string) => setSecureItem(key, value),
@@ -140,24 +77,8 @@ export async function loadSessionUserId(): Promise<string | null> {
   return getSecureItem(SESSION_USER_KEY);
 }
 
-/**
- * Migrates a secret key once from legacy plaintext AsyncStorage into SecureStore.
- */
 export async function getMigratedSecureSecret(key: string): Promise<string> {
-  const secureVal = await getSecureItem(key);
-  if (secureVal) return secureVal;
-
-  try {
-    const legacyVal = await AsyncStorage.getItem(key);
-    if (legacyVal) {
-      await setSecureItem(key, legacyVal);
-      await AsyncStorage.removeItem(key);
-      return legacyVal;
-    }
-  } catch {
-    // Ignore storage migration errors
-  }
-  return '';
+  return (await getSecureItem(key)) ?? '';
 }
 
 export async function setRecoveryHash(

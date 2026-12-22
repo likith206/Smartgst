@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   FlatList,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { WebAlert as Alert } from '../../utils/webAlert';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -79,7 +79,7 @@ export const BillHistoryScreen: React.FC = () => {
     try {
       const full = await getInvoiceWithItems(activeBusiness.id, invoiceId);
       if (!full) return;
-      if (mode === 'print') {
+      if (mode === 'print' || mode === 'download') {
         await printInvoicePdf(full, activeBusiness, businessSettings);
         return;
       }
@@ -88,14 +88,7 @@ export const BillHistoryScreen: React.FC = () => {
         activeBusiness,
         businessSettings
       );
-      if (mode === 'share') {
-        await shareInvoicePdf(uri, full.invoiceNumber);
-      } else {
-        Alert.alert('PDF Ready', `Saved as ${full.invoiceNumber}.pdf`, [
-          { text: 'Share / Save', onPress: () => shareInvoicePdf(uri, full.invoiceNumber) },
-          { text: 'OK' },
-        ]);
-      }
+      await shareInvoicePdf(uri, full.invoiceNumber);
     } catch (err: any) {
       Alert.alert('PDF Error', err?.message || 'Could not process PDF.');
     }

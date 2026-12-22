@@ -1,7 +1,4 @@
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system/legacy';
-import { Linking, Platform } from 'react-native';
+import { Linking } from 'react-native';
 import {
   Business,
   BusinessSettings,
@@ -11,6 +8,7 @@ import {
 import { amountInWordsINR } from '../utils/numberToWords';
 import { formatDisplayDate } from '../utils/dateUtils';
 import { round2 } from '../utils/gstCalculator';
+import { downloadBlobFile, printHtmlDocument } from '../utils/webFiles';
 
 function escapeHtml(value: string | null | undefined): string {
   return (value ?? '')
@@ -34,19 +32,10 @@ async function toImageDataUri(uri: string | null | undefined): Promise<string | 
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(clean)) {
     return clean;
   }
-  if (!clean.startsWith('file://') && !clean.startsWith('/')) {
-    return null;
+  if (/^https?:\/\//i.test(clean)) {
+    return clean;
   }
-  try {
-    const base64 = await FileSystem.readAsStringAsync(clean, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-    const lower = clean.toLowerCase();
-    const mime = lower.endsWith('.png') ? 'image/png' : 'image/jpeg';
-    return `data:${mime};base64,${base64}`;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 interface SlabRow {
@@ -1299,25 +1288,7 @@ export async function generateInvoicePdfFile(
   settings: BusinessSettings,
   templateOverride?: InvoiceTemplateType
 ): Promise<string> {
-  const html = await buildInvoiceHtml(invoice, business, settings, templateOverride);
-  // A4 portrait dimensions in points (595 x 842)
-  const { uri } = await Print.printToFileAsync({
-    html,
-    width: 595,
-    height: 842,
-  });
-
-  const safeName = invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
-  if (FileSystem.documentDirectory) {
-    const destUri = `${FileSystem.documentDirectory}${safeName}.pdf`;
-    try {
-      await FileSystem.copyAsync({ from: uri, to: destUri });
-      return destUri;
-    } catch {
-      return uri;
-    }
-  }
-  return uri;
+  return buildInvoiceHtml(invoice, business, settings, templateOverride);
 }
 
 export async function printInvoicePdf(
@@ -1327,25 +1298,18 @@ export async function printInvoicePdf(
   templateOverride?: InvoiceTemplateType
 ): Promise<void> {
   const html = await buildInvoiceHtml(invoice, business, settings, templateOverride);
-  await Print.printAsync({ html });
+  await printHtmlDocument(html);
 }
 
-export async function shareInvoicePdf(pdfUri: string, invoiceNumber: string): Promise<void> {
-  const available = await Sharing.isAvailableAsync();
-  if (!available) {
-    throw new Error('File sharing is not available on this device.');
-  }
-  await Sharing.shareAsync(pdfUri, {
-    mimeType: 'application/pdf',
-    dialogTitle: `Share Invoice ${invoiceNumber}`,
-    UTI: 'com.adobe.pdf',
-  });
+export async function shareInvoicePdf(htmlContent: string, invoiceNumber: string): Promise<void> {
+  const safeName = invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+  downloadBlobFile(`${safeName}_Invoice.html`, htmlContent, 'text/html;charset=utf-8');
 }
 
 export async function shareInvoiceViaWhatsApp(
   invoice: InvoiceWithItems,
   business: Business,
-  pdfUri: string
+  _htmlOrUri?: string
 ): Promise<void> {
   const summary =
     `*${business.businessName}* - GST Invoice\n` +
@@ -1357,43 +1321,30 @@ export async function shareInvoiceViaWhatsApp(
     `Thank you for your business!`;
 
   const phoneDigits = (invoice.customerPhone || '').replace(/\D/g, '');
-  if (phoneDigits.length === 10 && Platform.OS !== 'web') {
-    const waUrl = `whatsapp://send?phone=91${phoneDigits}&text=${encodeURIComponent(summary)}`;
-    const canOpen = await Linking.canOpenURL(waUrl);
-    if (canOpen) {
-      // Share PDF directly via native sheet if preferred, or open WhatsApp chat with summary
-      await Sharing.shareAsync(pdfUri, {
-        mimeType: 'application/pdf',
-        dialogTitle: `Send ${invoice.invoiceNumber} to WhatsApp`,
-        UTI: 'com.adobe.pdf',
-      });
-      return;
-    }
+  const targetPhone = phoneDigits.length === 10 ? `91${phoneDigits}` : '';
+  const waUrl = targetPhone
+    ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(summary)}`
+    : `https://wa.me/?text=${encodeURIComponent(summary)}`;
+  if (typeof window !== 'undefined') {
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    return;
   }
-
-  await shareInvoicePdf(pdfUri, invoice.invoiceNumber);
+  await Linking.openURL(waUrl);
 }
 
 export async function shareInvoiceViaEmail(
   invoice: InvoiceWithItems,
   business: Business,
-  pdfUri: string
+  _htmlOrUri?: string
 ): Promise<void> {
-  const available = await Sharing.isAvailableAsync();
-  if (available) {
-    await Sharing.shareAsync(pdfUri, {
-      mimeType: 'application/pdf',
-      dialogTitle: `Email Invoice ${invoice.invoiceNumber}`,
-      UTI: 'com.adobe.pdf',
-    });
-    return;
-  }
-
   const subject = `GST Invoice ${invoice.invoiceNumber} from ${business.businessName}`;
   const body = `Dear ${invoice.customerName},\n\nPlease find details for Invoice ${invoice.invoiceNumber} dated ${formatDisplayDate(invoice.invoiceDate)} for Rs. ${fmtMoney(invoice.finalAmount)}.\n\nRegards,\n${business.businessName}`;
-  await Linking.openURL(
-    `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
-  );
+  const mailUrl = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  if (typeof window !== 'undefined') {
+    window.open(mailUrl, '_self');
+    return;
+  }
+  await Linking.openURL(mailUrl);
 }
 
 export async function generateAndShareKhataPdf(params: {
@@ -1502,24 +1453,11 @@ export async function generateAndShareKhataPdf(params: {
 </body>
 </html>`;
 
-  if (printDirectly) {
-    await Print.printAsync({ html });
+  if (printDirectly !== false) {
+    await printHtmlDocument(html);
     return;
   }
 
-  const { uri } = await Print.printToFileAsync({
-    html,
-    width: 595,
-    height: 842,
-  });
   const safeName = partyName.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const dest = `${FileSystem.documentDirectory}Khata_${safeName}.pdf`;
-  await FileSystem.copyAsync({ from: uri, to: dest });
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(dest, {
-      mimeType: 'application/pdf',
-      dialogTitle: `Khata Book - ${partyName}`,
-      UTI: 'com.adobe.pdf',
-    });
-  }
+  downloadBlobFile(`Khata_${safeName}.html`, html, 'text/html;charset=utf-8');
 }

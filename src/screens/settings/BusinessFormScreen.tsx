@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Image,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
+import { WebAlert as Alert } from '../../utils/webAlert';
+import { pickImageAsDataUri } from '../../utils/webFiles';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
 import { useApp } from '../../context/AppContext';
@@ -74,19 +74,18 @@ export const BusinessFormScreen: React.FC<Props> = ({ navigation, route }) => {
     }
   }, [businessId, user, navigation]);
 
-  const pickLogo = async (camera: boolean) => {
-    const perm = camera
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Permission Required', 'Allow access to upload business logo.');
-      return;
-    }
-    const res = camera
-      ? await ImagePicker.launchCameraAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.7 })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.7 });
-    if (!res.canceled && res.assets[0]?.uri) {
-      setLogoUri(res.assets[0].uri);
+  const pickLogo = async () => {
+    try {
+      const dataUri = await pickImageAsDataUri({
+        maxDimension: 512,
+        quality: 0.8,
+        preserveTransparency: true,
+      });
+      if (dataUri) {
+        setLogoUri(dataUri);
+      }
+    } catch {
+      Alert.alert('Error', 'Could not select image.');
     }
   };
 
@@ -240,19 +239,21 @@ export const BusinessFormScreen: React.FC<Props> = ({ navigation, route }) => {
           ) : null}
           <View style={{ flex: 1, gap: 8 }}>
             <AppButton
-              title="Upload Logo"
-              icon="images-outline"
+              title={logoUri ? 'Change Logo' : 'Upload Logo'}
+              icon="cloud-upload-outline"
               variant="outline"
               compact
-              onPress={() => pickLogo(false)}
+              onPress={pickLogo}
             />
-            <AppButton
-              title="Camera"
-              icon="camera-outline"
-              variant="outline"
-              compact
-              onPress={() => pickLogo(true)}
-            />
+            {logoUri ? (
+              <AppButton
+                title="Remove Logo"
+                icon="trash-outline"
+                variant="ghost"
+                compact
+                onPress={() => setLogoUri(null)}
+              />
+            ) : null}
           </View>
         </View>
       </AppCard>

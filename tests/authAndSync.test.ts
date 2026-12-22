@@ -120,45 +120,6 @@ const mockDb = {
   }),
 };
 
-const mockNetInfoFetch = vi.fn(async () => ({ isConnected: true }));
-
-vi.mock('@react-native-community/netinfo', () => ({
-  default: { fetch: mockNetInfoFetch },
-}));
-
-vi.mock('expo-crypto', () => ({
-  randomUUID: vi.fn(() => `uuid-${Math.random().toString(36).slice(2, 10)}`),
-  getRandomBytesAsync: vi.fn(async () => new Uint8Array(16).fill(7)),
-  digestStringAsync: vi.fn(async () => 'legacy'),
-  CryptoDigestAlgorithm: { SHA256: 'SHA256' },
-}));
-
-vi.mock('react-native', () => ({
-  Platform: { OS: 'ios' },
-}));
-
-vi.mock('expo-secure-store', () => {
-  const store = new Map<string, string>();
-  return {
-    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
-    setItemAsync: vi.fn(async (k: string, v: string) => {
-      store.set(k, v);
-    }),
-    getItemAsync: vi.fn(async (k: string) => store.get(k) ?? null),
-    deleteItemAsync: vi.fn(async (k: string) => {
-      store.delete(k);
-    }),
-  };
-});
-
-vi.mock('@react-native-async-storage/async-storage', () => ({
-  default: {
-    getItem: vi.fn(async () => null),
-    setItem: vi.fn(async () => {}),
-    removeItem: vi.fn(async () => {}),
-  },
-}));
-
 vi.mock('../src/db/database', () => ({
   getDatabase: vi.fn(async () => mockDb),
   runInTransaction: vi.fn(async (fn: (db: typeof mockDb) => Promise<unknown>) => fn(mockDb)),

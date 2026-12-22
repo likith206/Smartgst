@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -11,8 +10,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
+import { WebAlert as Alert } from '../../utils/webAlert';
+import { pickImageAsDataUri } from '../../utils/webFiles';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
 import { useApp } from '../../context/AppContext';
@@ -89,35 +89,15 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
     }
   };
 
-  const pickLogo = async (useCamera: boolean) => {
+  const pickLogo = async () => {
     try {
-      const perm = useCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-
-      if (!perm.granted) {
-        Alert.alert(
-          'Permission Required',
-          'Please allow camera or photo access to upload your business logo.'
-        );
-        return;
-      }
-
-      const result = useCamera
-        ? await ImagePicker.launchCameraAsync({
-            allowsEditing: true,
-            aspect: [1, 1],
-            quality: 0.7,
-          })
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            allowsEditing: true,
-            aspect: [1, 1],
-            quality: 0.7,
-          });
-
-      if (!result.canceled && result.assets[0]?.uri) {
-        setLogoUri(result.assets[0].uri);
+      const dataUri = await pickImageAsDataUri({
+        maxDimension: 512,
+        quality: 0.8,
+        preserveTransparency: true,
+      });
+      if (dataUri) {
+        setLogoUri(dataUri);
       }
     } catch {
       Alert.alert('Error', 'Could not select image.');
@@ -335,19 +315,21 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
               )}
               <View style={{ flex: 1, gap: 8 }}>
                 <AppButton
-                  title="Choose from Gallery"
-                  icon="images-outline"
+                  title={logoUri ? 'Change Logo' : 'Upload Business Logo'}
+                  icon="cloud-upload-outline"
                   variant="outline"
                   compact
-                  onPress={() => pickLogo(false)}
+                  onPress={pickLogo}
                 />
-                <AppButton
-                  title="Take Photo"
-                  icon="camera-outline"
-                  variant="outline"
-                  compact
-                  onPress={() => pickLogo(true)}
-                />
+                {logoUri ? (
+                  <AppButton
+                    title="Remove Logo"
+                    icon="trash-outline"
+                    variant="ghost"
+                    compact
+                    onPress={() => setLogoUri(null)}
+                  />
+                ) : null}
               </View>
             </View>
           </AppCard>

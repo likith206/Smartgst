@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Switch,
@@ -9,8 +8,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import { WebAlert as Alert } from '../../utils/webAlert';
+import { pickJsonFileText } from '../../utils/webFiles';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../../context/ThemeContext';
 import { useApp } from '../../context/AppContext';
@@ -88,17 +87,8 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
   const handleRestore = async () => {
     if (!user) return;
     try {
-      const res = await DocumentPicker.getDocumentAsync({
-        type: ['application/json'],
-        copyToCacheDirectory: true,
-      });
-      if (res.canceled || !res.assets[0]?.uri) return;
-      const asset = res.assets[0];
-      if (asset.size && asset.size > 10 * 1024 * 1024) {
-        Alert.alert('Restore Failed', 'Backup file exceeds the 10 MB limit.');
-        return;
-      }
-      const content = await FileSystem.readAsStringAsync(asset.uri);
+      const content = await pickJsonFileText(10 * 1024 * 1024);
+      if (!content) return;
       await restoreBackupFromJson(content, user.id);
       await refreshBusinessData();
       Alert.alert('Restored', 'Backup restored.');

@@ -1,10 +1,16 @@
-import NetInfo from '@react-native-community/netinfo';
 import type { SupabaseClient, User as SupabaseAuthUser } from '@supabase/supabase-js';
-import type { SQLiteDatabase } from 'expo-sqlite';
+import type { AppDatabase } from '../db/database';
 import { getDatabase, runInTransaction } from '../db/database';
 import type { Business, UserProfile } from '../types/models';
 import { nowISO } from '../utils/dateUtils';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient';
+
+function isBrowserOnline(): boolean {
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+    return navigator.onLine;
+  }
+  return true;
+}
 
 export interface SyncResult {
   syncedCount: number;
@@ -330,8 +336,7 @@ export async function syncPendingData(
     };
   }
 
-  const net = await NetInfo.fetch();
-  if (!net.isConnected) {
+  if (!isBrowserOnline()) {
     const pendingCount = await getPendingSyncCount(businessId);
     return {
       syncedCount: 0,
@@ -793,7 +798,7 @@ export async function syncPendingData(
 }
 
 async function upsertWorkspaceRowsInTx(
-  db: SQLiteDatabase,
+  db: AppDatabase,
   userId: string,
   cloudUser: any | null,
   cloudBusinesses: any[],
@@ -958,8 +963,7 @@ export async function pullCloudWorkspaceBootstrap(
   clientOverride?: SupabaseClient,
   authUserOverride?: SupabaseAuthUser
 ): Promise<PullResult> {
-  const net = await NetInfo.fetch();
-  if (!net.isConnected) {
+  if (!isBrowserOnline()) {
     return {
       pulledBusinesses: 0,
       pulledRecords: 0,
@@ -1105,8 +1109,7 @@ export async function pullCloudDataForUser(userId: string): Promise<PullResult> 
     };
   }
 
-  const net = await NetInfo.fetch();
-  if (!net.isConnected) {
+  if (!isBrowserOnline()) {
     return {
       pulledBusinesses: 0,
       pulledRecords: 0,
@@ -1675,8 +1678,7 @@ export async function syncWorkspaceStep(
     };
   }
 
-  const net = await NetInfo.fetch();
-  if (!net.isConnected) {
+  if (!isBrowserOnline()) {
     const pendingCount = activeBusinessId
       ? await getPendingSyncCount(activeBusinessId)
       : 0;

@@ -1,18 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { findStateByName, IndianState } from '../constants/indianStates';
 import { MapPickerModal } from './MapPickerModal';
+import { WebAlert as Alert } from '../utils/webAlert';
+import { getBrowserCoords, tryGetBrowserCoords } from '../utils/webLocation';
 
 interface LocationSuggestion {
   id: string;
@@ -83,56 +83,31 @@ export const AddressAutocompleteField: React.FC<
   } | null>(null);
   const skipNextFetchRef = useRef(false);
 
-  // Obtain user's GPS position silently if permission was already granted or ask when focused
+  // Obtain user's browser geolocation when permitted
   const ensureUserCoords = React.useCallback(async (promptIfNeeded: boolean) => {
     if (userCoords) return userCoords;
-    try {
-      const currentPerm = await Location.getForegroundPermissionsAsync();
-      let granted = currentPerm.granted;
-      if (!granted && promptIfNeeded) {
-        const req = await Location.requestForegroundPermissionsAsync();
-        granted = req.granted;
-      }
-      if (!granted) return null;
-
-      const last = await Location.getLastKnownPositionAsync();
-      if (last?.coords) {
-        const coords = {
-          latitude: last.coords.latitude,
-          longitude: last.coords.longitude,
-        };
-        setUserCoords(coords);
-        return coords;
-      }
-
-      const fresh = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      const coords = {
-        latitude: fresh.coords.latitude,
-        longitude: fresh.coords.longitude,
-      };
+    if (!promptIfNeeded) return null;
+    const coords = await tryGetBrowserCoords();
+    if (coords) {
       setUserCoords(coords);
-      return coords;
-    } catch {
-      return null;
     }
+    return coords;
   }, [userCoords]);
 
   useEffect(() => {
     let active = true;
-    Location.getForegroundPermissionsAsync()
-      .then(async (perm) => {
-        if (!perm.granted || !active) return;
-        const last = await Location.getLastKnownPositionAsync();
-        if (last?.coords && active) {
-          setUserCoords({
-            latitude: last.coords.latitude,
-            longitude: last.coords.longitude,
-          });
-        }
-      })
-      .catch(() => {});
+    if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
+      navigator.permissions
+        ?.query({ name: 'geolocation' as PermissionName })
+        .then(async (status) => {
+          if (status.state !== 'granted' || !active) return;
+          const coords = await tryGetBrowserCoords();
+          if (coords && active) {
+            setUserCoords(coords);
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
@@ -313,21 +288,7 @@ export const AddressAutocompleteField: React.FC<
   const handleUseCurrentLocation = async () => {
     setLocating(true);
     try {
-      const perm = await Location.requestForegroundPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert(
-          'Location Permission Needed',
-          'Allow location permission to auto-detect your nearest address.'
-        );
-        return;
-      }
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      const coords = {
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-      };
+      const coords = await getBrowserCoords();
       setUserCoords(coords);
 
       if (TOMTOM_API_KEY) {
@@ -354,7 +315,6 @@ export const AddressAutocompleteField: React.FC<
       const res = await fetch(url, {
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'SmartGST-MobileApp/1.0',
         },
       });
       if (res.ok) {
@@ -370,26 +330,14 @@ export const AddressAutocompleteField: React.FC<
         }
       }
 
-      const nativeRes = await Location.reverseGeocodeAsync(coords);
-      if (nativeRes[0]) {
-        const g = nativeRes[0];
-        const addr = [
-          g.name,
-          g.street,
-          g.district,
-          g.city,
-          g.region,
-          g.postalCode,
-        ]
-          .filter(Boolean)
-          .join(', ');
-        skipNextFetchRef.current = true;
-        onChangeText(addr);
-        const matchedState = g.region ? findStateByName(g.region) : undefined;
-        onSelectSuggestion?.(addr, matchedState);
-      }
+      const coordText = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
+      skipNextFetchRef.current = true;
+      onChangeText(coordText);
     } catch {
-      Alert.alert('Location Unavailable', 'Could not fetch current location.');
+      Alert.alert(
+        'Location Unavailable',
+        'Please allow browser location access or type your address manually.'
+      );
     } finally {
       setLocating(false);
     }
