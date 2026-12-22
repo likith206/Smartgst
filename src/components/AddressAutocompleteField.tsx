@@ -11,8 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { findStateByName, IndianState } from '../constants/indianStates';
 import { MapPickerModal } from './MapPickerModal';
-import { WebAlert as Alert } from '../utils/webAlert';
-import { getBrowserCoords, tryGetBrowserCoords } from '../utils/webLocation';
+import { tryGetBrowserCoords } from '../utils/webLocation';
 
 interface LocationSuggestion {
   id: string;
@@ -74,7 +73,6 @@ export const AddressAutocompleteField: React.FC<
 
   const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [focused, setFocused] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [userCoords, setUserCoords] = useState<{
@@ -285,64 +283,6 @@ export const AddressAutocompleteField: React.FC<
     onSelectSuggestion?.(item.fullAddress, matchedState);
   };
 
-  const handleUseCurrentLocation = async () => {
-    setLocating(true);
-    try {
-      const coords = await getBrowserCoords();
-      setUserCoords(coords);
-
-      if (TOMTOM_API_KEY) {
-        const ttUrl = `https://api.tomtom.com/search/2/reverseGeocode/${coords.latitude},${coords.longitude}.json?key=${encodeURIComponent(
-          TOMTOM_API_KEY
-        )}&radius=100`;
-        const ttRes = await fetch(ttUrl);
-        if (ttRes.ok) {
-          const ttJson = await ttRes.json();
-          const addrObj = ttJson?.addresses?.[0]?.address;
-          if (addrObj?.freeformAddress) {
-            skipNextFetchRef.current = true;
-            onChangeText(addrObj.freeformAddress);
-            const matchedState = addrObj.countrySubdivision
-              ? findStateByName(addrObj.countrySubdivision)
-              : undefined;
-            onSelectSuggestion?.(addrObj.freeformAddress, matchedState);
-            return;
-          }
-        }
-      }
-
-      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}&addressdetails=1`;
-      const res = await fetch(url, {
-        headers: {
-          Accept: 'application/json',
-        },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.display_name) {
-          skipNextFetchRef.current = true;
-          onChangeText(data.display_name);
-          const matchedState = data.address?.state
-            ? findStateByName(data.address.state)
-            : undefined;
-          onSelectSuggestion?.(data.display_name, matchedState);
-          return;
-        }
-      }
-
-      const coordText = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
-      skipNextFetchRef.current = true;
-      onChangeText(coordText);
-    } catch {
-      Alert.alert(
-        'Location Unavailable',
-        'Please allow browser location access or type your address manually.'
-      );
-    } finally {
-      setLocating(false);
-    }
-  };
-
   return (
     <View style={styles.wrap}>
       <View style={styles.labelRow}>
@@ -351,19 +291,6 @@ export const AddressAutocompleteField: React.FC<
           {required ? <Text style={{ color: c.danger }}> *</Text> : null}
         </Text>
         <View style={styles.quickActions}>
-          <TouchableOpacity
-            onPress={handleUseCurrentLocation}
-            style={[styles.miniPill, { backgroundColor: c.accentLight }]}
-          >
-            {locating ? (
-              <ActivityIndicator size="small" color={c.accent} />
-            ) : (
-              <Ionicons name="locate-outline" size={13} color={c.accent} />
-            )}
-            <Text style={{ color: c.accent, fontWeight: '700', fontSize: 11.5 }}>
-              Near Me
-            </Text>
-          </TouchableOpacity>
           <TouchableOpacity
             onPress={async () => {
               await ensureUserCoords(true);
