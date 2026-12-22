@@ -143,10 +143,6 @@ export const RootNavigator: React.FC = () => {
     isBootstrapping,
     user,
     activeBusiness,
-    isOnline,
-    pendingSyncCount,
-    cloudSessionMissing,
-    isCloudSyncEnabled,
     triggerSync,
     logout,
   } = useApp();
@@ -364,59 +360,6 @@ export const RootNavigator: React.FC = () => {
             </View>
 
             <View style={[styles.sidebarFooter, { borderTopColor: c.border }]}>
-              {isCloudSyncEnabled ? (
-                <TouchableOpacity
-                  onPress={handleRetrySync}
-                  disabled={syncingSetup}
-                  style={[
-                    styles.footerPill,
-                    {
-                      backgroundColor: cloudSessionMissing
-                        ? c.dangerBg
-                        : c.surfaceAlt,
-                      borderColor: c.border,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={
-                      cloudSessionMissing
-                        ? 'alert-circle-outline'
-                        : isOnline
-                          ? 'cloud-done-outline'
-                          : 'cloud-offline-outline'
-                    }
-                    size={16}
-                    color={
-                      cloudSessionMissing
-                        ? c.danger
-                        : isOnline
-                          ? c.accent
-                          : c.textMuted
-                    }
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      flex: 1,
-                      fontSize: 12,
-                      fontWeight: '700',
-                      color: cloudSessionMissing ? c.danger : c.textSecondary,
-                    }}
-                  >
-                    {syncingSetup
-                      ? 'Syncing...'
-                      : cloudSessionMissing
-                        ? 'Sync Paused'
-                        : !isOnline
-                          ? 'Offline'
-                          : pendingSyncCount > 0
-                            ? `${pendingSyncCount} Pending`
-                            : 'Cloud Synced'}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-
               <TouchableOpacity
                 onPress={toggleTheme}
                 style={[

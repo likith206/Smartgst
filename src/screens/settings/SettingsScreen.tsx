@@ -29,11 +29,6 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
   const {
     user,
     activeBusiness,
-    isOnline,
-    isCloudSyncEnabled,
-    cloudSessionMissing,
-    pendingSyncCount,
-    triggerSync,
     refreshBusinessData,
     logout,
   } = useApp();
@@ -41,7 +36,6 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
 
   const [ownerName, setOwnerName] = useState(user?.ownerName || '');
   const [phone, setPhone] = useState(user?.phone || '');
-  const [syncing, setSyncing] = useState(false);
 
   const handleSaveUser = async () => {
     if (!user) return;
@@ -60,18 +54,6 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
     });
     await refreshBusinessData();
     Alert.alert('Saved', 'User profile updated.');
-  };
-
-  const handleSync = async () => {
-    setSyncing(true);
-    try {
-      const res = await triggerSync();
-      if (res) {
-        Alert.alert('Sync Status', res.message);
-      }
-    } finally {
-      setSyncing(false);
-    }
   };
 
   const handleBackup = async () => {
@@ -99,17 +81,6 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
           : 'Invalid or corrupted backup file.';
       Alert.alert('Restore Failed', msg);
     }
-  };
-
-  const confirmCloudReauth = () => {
-    Alert.alert(
-      'Sign In to Cloud',
-      'Local data stays on this device. Sign in with your verified email to resume sync.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign In', onPress: logout },
-      ]
-    );
   };
 
   const confirmLogout = () => {
@@ -187,40 +158,6 @@ export const SettingsScreen: React.FC<Props> = ({ navigation }) => {
           </View>
           <Switch value={colorMode === 'dark'} onValueChange={toggleTheme} />
         </View>
-      </AppCard>
-
-      {/* Offline & Cloud Sync */}
-      <AppCard>
-        <Text style={[styles.secTitle, { color: c.primary }]}>
-          Cloud Sync
-        </Text>
-        <Text style={{ color: c.textSecondary, fontSize: 13, marginBottom: 10 }}>
-          Connection: {isOnline ? 'Online' : 'Offline'} &bull; Pending records:{' '}
-          {pendingSyncCount}
-        </Text>
-        {isCloudSyncEnabled && cloudSessionMissing ? (
-          <View style={[styles.syncWarnBox, { backgroundColor: c.warningBg }]}>
-            <Text style={{ color: c.warning, fontSize: 12.5, fontWeight: '700', marginBottom: 8 }}>
-              Cloud Sync Paused — Sign in again after email verification to sync across devices.
-            </Text>
-            <AppButton
-              title="Sign In to Cloud"
-              icon="log-in-outline"
-              variant="primary"
-              compact
-              onPress={confirmCloudReauth}
-            />
-          </View>
-        ) : (
-          <AppButton
-            title="Sync Now"
-            icon="sync-outline"
-            variant="outline"
-            compact
-            loading={syncing}
-            onPress={handleSync}
-          />
-        )}
       </AppCard>
 
       {/* Backup & Restore */}
@@ -304,9 +241,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-  },
-  syncWarnBox: {
-    padding: 10,
-    borderRadius: 10,
   },
 });

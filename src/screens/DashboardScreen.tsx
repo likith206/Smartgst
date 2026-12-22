@@ -28,8 +28,6 @@ export const DashboardScreen: React.FC = () => {
   const {
     activeBusiness,
     isOnline,
-    cloudSessionMissing,
-    pendingSyncCount,
     triggerSync,
     dataRevision,
   } = useApp();
@@ -120,43 +118,6 @@ export const DashboardScreen: React.FC = () => {
         </TouchableOpacity>
 
         <View style={styles.topActions}>
-          <TouchableOpacity
-            onPress={() =>
-              cloudSessionMissing ? navigation.navigate('Settings') : triggerSync()
-            }
-            style={[
-              styles.syncPill,
-              {
-                backgroundColor:
-                  isOnline && !cloudSessionMissing ? c.successBg : c.warningBg,
-              },
-            ]}
-          >
-            <Ionicons
-              name={
-                isOnline && !cloudSessionMissing
-                  ? 'cloud-done-outline'
-                  : 'cloud-offline-outline'
-              }
-              size={14}
-              color={isOnline && !cloudSessionMissing ? c.success : c.warning}
-            />
-            <Text
-              style={{
-                fontSize: 11,
-                fontWeight: '700',
-                color: isOnline && !cloudSessionMissing ? c.success : c.warning,
-              }}
-            >
-              {cloudSessionMissing
-                ? 'Sync Paused'
-                : isOnline
-                  ? pendingSyncCount > 0
-                    ? `${pendingSyncCount} Sync`
-                    : 'Online'
-                  : 'Offline'}
-            </Text>
-          </TouchableOpacity>
 
           <TouchableOpacity onPress={toggleTheme} style={styles.iconBtn}>
             <Ionicons
@@ -448,14 +409,6 @@ const styles = StyleSheet.create({
   bizName: { fontSize: 17, fontWeight: '800', maxWidth: '88%' },
   gstinSub: { fontSize: 11.5, marginTop: 1 },
   topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  syncPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 99,
-  },
   iconBtn: { padding: 4 },
   scroll: { padding: 14, paddingBottom: 28 },
   heroBtn: { marginBottom: 14 },
